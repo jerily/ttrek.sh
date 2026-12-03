@@ -61,7 +61,7 @@ try {
         } [dict create name $name]] 0] count
     }
     proc request {name version {os Linux} {arch x86_64} {environment {}}} {
-        get_package_spec_handler {} [dict create headers [dict create ttrek-environment-id $environment] \
+        get_package_spec_handler {} [dict create headers [dict create TTrek-Environment-Id $environment] \
             pathParameters [dict create package_name $name package_version $version os $os machine $arch]]
     }
 
@@ -97,11 +97,12 @@ try {
 
     test downloads-latest {A successful latest recipe is counted under its resolved version without a placeholder row} -body {
         set before [total demo]
+        set requests [events demo]
         set response [request demo latest Linux x86_64 $identity]
         set body [::tjson::json_to_simple [dict get $response body]]
         list [dict get $response statusCode] [dict get $body version] [expr {[total demo] - $before}] \
-            [sql {SELECT version FROM packages WHERE version = 'latest'}]
-    } -result {200 2.0.0 1 {}}
+            [expr {[events demo] - $requests}] [sql {SELECT version FROM packages WHERE version = 'latest'}]
+    } -result {200 2.0.0 1 1 {}}
 
     test downloads-missing {Missing packages, versions and platform builds create neither counts nor events} -body {
         set before [total demo]
@@ -203,6 +204,15 @@ try {
             [dict get $data restricted@1.0.0] [expr {[total demo] - $before}]
     } -result {200 1.0.0 {} 0 1} -errorOutput {}
 
+    test batch-plan-identity {Batched recipes from one machine retain an event per served package} -body {
+        set before [events demo]
+        set response [registry_plan_handler {} [dict create httpMethod POST headers \
+            [dict create content-type application/json TTrek-Environment-Id $identity] body \
+            {{"os":"Linux","arch":"x86_64","items":[{"name":"demo","version":"1.0.0","field":"recipe"},
+                {"name":"demo","version":"2.0.0","field":"recipe"}]}}]]
+        list [dict get $response statusCode] [expr {[events demo] - $before}]
+    } -result {200 2}
+
     test batch-checksum {Checksum lookups do not count as recipe downloads} -body {
         set before [total demo]
         set res [batch_request registry_plan_handler {{"os":"Linux","arch":"x86_64","items":[
@@ -219,7 +229,7 @@ try {
         set event {{"name":"demo","version":"1.0.0","os":"Linux","arch":"x86_64",
             "action":"install","outcome":"success","is_toplevel":false}}
         set failure [string map {1.0.0 2.0.0 success failure false true} $event]
-        set req [dict create httpMethod POST headers [dict create content-type application/json ttrek-environment-id $identity]]
+        set req [dict create httpMethod POST headers [dict create content-type application/json TTrek-Environment-Id $identity]]
         set before [llength [sql {SELECT * FROM req_pkg_install_event}]]
         set bad [dict replace $req body [format {{"events":[%s,{}]}} $event]]
         set good [dict replace $req body [format {{"events":[%s,%s]}} $event $failure]]

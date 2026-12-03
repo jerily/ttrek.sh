@@ -398,6 +398,14 @@
             "pkg_id",
             "platform_id"
           ]
+        },
+        {
+          "name": "idx_install_activity_time",
+          "columns": [
+            "timestamp",
+            "pkg_id",
+            "env_id"
+          ]
         }
       ]
     },

@@ -44,11 +44,11 @@ proc telemetry_stats {package_name {package_version {}}} {
 # Attach shared request metadata to a telemetry event.
 proc telemetry_event_common { event_type args } {
     upvar 1 req req
-    if { ![dict exists [dict get $req headers] ttrek-environment-id] } {
+    set environment_id [::responses::header $req TTrek-Environment-Id]
+    if {$environment_id eq {}} {
         puts "WARNING: telemetry_event_common: no ttrek-environment-id"
         return
     }
-    set environment_id [dict get $req headers ttrek-environment-id]
     if { ![validate_environment_id $environment_id] } {
         return
     }
@@ -453,8 +453,7 @@ proc render_registry_recipe {stored package_version os machine} {
 }
 
 proc count_registry_recipe {req package_name package_version os machine} {
-    set environment {}
-    if {[dict exists $req headers ttrek-environment-id]} {set environment [dict get $req headers ttrek-environment-id]}
+    set environment [::responses::header $req TTrek-Environment-Id]
     # Count only successfully prepared recipes, using the resolved version.
     # Statistics must not prevent clients from obtaining a working recipe.
     if {[catch {::telemetry::recipe_download $package_name $package_version $os $machine $environment}]} {
@@ -659,7 +658,7 @@ proc registry_packages_handler {ctx req} {
         }
     }]} {return [::recipe_search::unavailable]}
     set response [registry_batch_response $result]
-    if {[dict get $response statusCode] == 200 && [dict exists $req headers ttrek-environment-id]} {
+    if {[dict get $response statusCode] == 200 && [::responses::header $req TTrek-Environment-Id] ne {}} {
         foreach name $names {telemetry_event_common req_reg_get_pkg -pkg_name $name}
     }
     return $response
@@ -707,8 +706,7 @@ proc registry_plan_handler {ctx req} {
     }]} {return [::recipe_search::unavailable]}
     set response [registry_batch_response $result]
     if {[dict get $response statusCode] == 200 && [llength $served]} {
-        set environment {}
-        if {[dict exists $req headers ttrek-environment-id]} {set environment [dict get $req headers ttrek-environment-id]}
+        set environment [::responses::header $req TTrek-Environment-Id]
         if {[catch {::telemetry::count_recipe_ids $served $os $arch $environment}]} {
             puts stderr "Could not record recipe download statistics"
         }

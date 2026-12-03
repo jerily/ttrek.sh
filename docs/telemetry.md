@@ -8,7 +8,8 @@ connection needs them: `tdbc::sqlite3` for `ENV=LOCAL`, `tdbc::postgres` for
 ## Storage
 
 The [Package Tracker](package-tracker.md) derives 30-day Popular counts, 7-day
-Trending comparisons and daily chart buckets from unique machines downloading recipes.
+Trending comparisons and daily chart buckets from machines that downloaded recipes
+or reported install attempts, including installs performed as dependencies.
 Its five-minute private task stores derived results in Valkey. Publication dates
 live in the package tables and are maintained by registry synchronization.
 

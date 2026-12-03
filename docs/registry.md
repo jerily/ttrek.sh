@@ -12,7 +12,7 @@ registry over HTTPS at depth 1. The temporary checkout is removed after sync.
 Recipes carry a top-level `description`, optional `tags`, project `url`, and SPDX `license` string.
 The package overview shows the latest version's description, HTTP(S) project link, and license when present.
 It also displays publication dates, download totals by OS/architecture, and cached
-unique recipe-download activity. The
+counts of machines downloading recipes or reporting install attempts. The
 [Package Tracker](package-tracker.md) provides New, Recently Updated, Popular,
 and Trending rankings at `/packages/tracker`, with a summary on `/packages`.
 
