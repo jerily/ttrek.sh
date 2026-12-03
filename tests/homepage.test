@@ -23,11 +23,12 @@ foreach {kind directory} {wiki docs blog blog} {
 }
 ::site::init_worker $settings
 set config $::homepage::config
-# Pin the fixture order; the live editorial ordering may change independently.
-set entries {}
-foreach entry [dict get $config slides] {dict set entries [dict get $entry id] $entry}
-dict set config slides [lmap id {personal community guide blog packages} {dict get $entries $id}]
-set ::homepage::config $config
+set example {
+    id personal type example label Personal kicker Example title {A personal website}
+    description {A sample site} path /websites/personal-site link_text {View example}
+    image images/build-websites/personal-home.png image_alt {Personal website}
+    image_width 1280 image_height 1694 preview_label Preview
+}
 set stores [::homepage::stores]
 # Provide the slides test fixture.
 proc slides {} {
@@ -46,10 +47,10 @@ test homepage-query-count {The configured showcase uses three queries} -body {
     set ::homepage_queries
 } -cleanup {rename count_homepage_queries {}; unset ::homepage_queries} -result 3
 
-test homepage-five {Published configuration renders five slides including the latest release} -body {
+test homepage-three {Published configuration features the guide, latest release and packages} -body {
     set data [slides]
-    set post [lindex $data 3]
-    set entry [lindex [dict get $config slides] 3]
+    set post [lindex $data 1]
+    set entry [lindex [dict get $config slides] 1]
     set path [dict get $entry path]
     set latest [::web::static::blog::load [dict get $stores blog] $path]
     set version [dict get $entry version]
@@ -60,20 +61,17 @@ test homepage-five {Published configuration renders five slides including the la
         [regexp -all {class="showcase-dot"} $html] \
         [expr {![regexp {<article[^>]*(aria-hidden="true"|inert)} $html]}] \
         [expr {[string match {*Source on GitHub*Registry on GitHub*} $html] && ![string match {*href="/request-monitor"*} $html]}]
-} -result {{personal community guide blog packages} 1 1 1 1 5 1 1}
+} -result {{guide blog packages} 1 1 1 1 3 1 1}
 
-test homepage-nested-article {The personal showcase links a nested article and preserves its copy} -body {
-    set personal [lindex [slides] 0]
+test homepage-nested-article {A nested website guide remains accessible directly} -body {
     set response [::site::dispatch $::site::router \
         {method GET path /docs/websites/personal-site headers {Host ttrek.sh}}]
-    list [dict get $personal title] [dict get $personal url] \
-        [dict get $response statusCode] \
-        [string match {*Your first personal website with ttrek*} [dict get $response body]] \
-        [string match {*href="/docs/websites/personal-site"*} [homepage]]
-} -result {{A website, ready to become yours.} /docs/websites/personal-site 200 1 1}
+    list [dict get $response statusCode] \
+        [string match {*Your first personal website with ttrek*} [dict get $response body]]
+} -result {200 1}
 
 test homepage-limits {Missing and duplicate entries are filtered before the five-slide limit} -body {
-    set guide [lindex [dict get $config slides] 2]
+    set guide [lindex [dict get $config slides] 0]
     set entries [list [dict replace $guide path /missing] [dict replace $guide id duplicate] \
         [dict replace $guide id duplicate]]
     foreach id {a b c d e f} {lappend entries [dict replace $guide id $id]}
@@ -98,7 +96,7 @@ test homepage-unavailable {Unavailable optional sources keep search and the inst
 } -result {0 1 1 0}
 
 test homepage-packages {Only selected published packages appear, in editorial order} -setup {
-    set entry [lindex [dict get $config slides] 4]
+    set entry [lindex [dict get $config slides] 2]
     dict set entry packages {missing tjson jinja2-tcl}
 } -body {
     set data [::tjson::json_to_simple [::tjson::typed_to_json [::homepage::resolve [list $entry] $stores]]]
@@ -107,14 +105,14 @@ test homepage-packages {Only selected published packages appear, in editorial or
 
 test homepage-missing-image {An unavailable screenshot is omitted without losing the other entries} -body {
     set entries [dict get $config slides]
-    lset entries 0 [dict replace [lindex $entries 0] image images/missing.png]
+    lappend entries [dict replace $example image images/missing.png]
     set data [::tjson::json_to_simple [::tjson::typed_to_json [::homepage::resolve $entries $stores]]]
     lmap slide $data {dict get $slide id}
-} -result {community guide blog packages}
+} -result {guide blog packages}
 
 test homepage-sync {An already configured worker sees a new post, then withdrawal, without stale release copy} -setup {
     set entries [dict get $config slides]
-    lset entries 3 [dict remove [lindex $entries 3] path]
+    lset entries 1 [dict remove [lindex $entries 1] path]
     dict set ::homepage::config slides $entries
     set directory [makeDirectory homepage-blog]
     set channel [open [file join $directory 2026-11-15-new-post.md] w]
@@ -122,7 +120,7 @@ test homepage-sync {An already configured worker sees a new post, then withdrawa
     close $channel
 } -body {
     ::web::static::blog::sync [dict get $stores blog] $directory
-    set post [lindex [slides] 3]
+    set post [lindex [slides] 1]
     set html [homepage]
     file delete [file join $directory 2026-11-15-new-post.md]
     ::web::static::blog::sync [dict get $stores blog] $directory
@@ -134,19 +132,23 @@ test homepage-sync {An already configured worker sees a new post, then withdrawa
     set ::homepage::config $config
     removeDirectory $directory
     ::web::static::blog::sync [dict get $stores blog] [file join $root content blog]
-} -result {/blog/2026-11-15-new-post {} 1 1 {personal community guide packages}}
+} -result {/blog/2026-11-15-new-post {} 1 1 {guide packages}}
 
-test homepage-image-local {Only configured image IDs are served, with exact binary bytes and HEAD support} -body {
+test homepage-image-local {Only configured image IDs are served, with exact binary bytes and HEAD support} -setup {
+    dict lappend ::homepage::config slides $example
+} -body {
     set response [::site::dispatch $::site::router {method GET path /homepage/images/personal headers {Host ttrek.sh}}]
     set bytes [::assets::read_bytes [file join $root content docs images build-websites personal-home.png]]
     set head [::site::dispatch $::site::router {method HEAD path /homepage/images/personal headers {Host ttrek.sh}}]
     set bad [::site::dispatch $::site::router {method GET path /homepage/images/unknown headers {Host ttrek.sh}}]
     list [dict get $response statusCode] [expr {[binary decode base64 [dict get $response body]] eq $bytes}] \
         [::responses::header $response Content-Type] [dict get $head body] [dict get $bad statusCode]
+} -cleanup {
+    set ::homepage::config $config
 } -result {200 1 image/png {} 404}
 
 test homepage-image-delivery {Published references use the package CDN/signing resolver, with fresh signed URLs} -setup {
-    set entry [lindex [dict get $config slides] 0]
+    set entry $example
     set source [dict get $entry image]
     set key ttrek/content/images/docs/$source
     set item [dict create image_references [dict create $source [list $key {}]]]

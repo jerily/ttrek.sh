@@ -19,10 +19,10 @@
       "label": "Latest blog post",
       "kicker": "From the blog",
       "link_text": "Read the latest post",
-      "path": "/2026-11-20-ttrek-190-batch-package-lookups",
-      "description": "ttrek looks up packages and fetches build recipes in batches, cutting registry round trips before a build.",
-      "version": "1.9.0",
-      "note": "Fewer requests per install."
+      "path": "/2026-12-03-ttrek-200-tcl-9-and-package-checksums",
+      "description": "Most of ttrek now runs on Tcl 9. See how it picks compatible package versions and checks the files it downloads.",
+      "version": "2.0.0",
+      "note": "Package checksums, from download to rebuild."
     },
     {
       "id": "packages",
@@ -33,36 +33,6 @@
       "description": "A few useful starting points for working with JSON, serving websites, and rendering templates.",
       "link_text": "Explore the registry",
       "packages": ["tjson", "twebserver", "jinja2-tcl"]
-    },
-    {
-      "id": "personal",
-      "type": "example",
-      "label": "Build a website",
-      "kicker": "Tcl in action",
-      "title": "A website, ready to become yours.",
-      "description": "Your own homepage, journal, and notebook. Start with a working example and make it your own.",
-      "path": "/websites/personal-site",
-      "link_text": "Build your website",
-      "image": "images/build-websites/personal-home.png",
-      "image_alt": "The personal website example, with Alex Rivers's introduction and notebook",
-      "image_width": 1280,
-      "image_height": 1694,
-      "preview_label": "your own little corner of the web"
-    },
-    {
-      "id": "community",
-      "type": "example",
-      "label": "Start a community",
-      "kicker": "Better together",
-      "title": "A place for your people to gather.",
-      "description": "Accounts, discussions, and a shared notebook. Bring a community to life with Tcl.",
-      "path": "/websites/community",
-      "link_text": "Explore the community example",
-      "image": "images/build-websites/community-home.png",
-      "image_alt": "Juniper Yard, the community website example, with a garden illustration and discussion links",
-      "image_width": 1280,
-      "image_height": 2058,
-      "preview_label": "a small place to bring people together"
     }
   ]
 }
