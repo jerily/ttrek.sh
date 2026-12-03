@@ -37,6 +37,8 @@ try {
         file mkdir [file dirname $path]
         if {$name eq "restricted"} {
             set recipe {{"build":{"linux.x86_64":[]}}}
+        } elseif {$name eq "demo" && $version eq "1.0.0"} {
+            set recipe [format {{"build":{"default":[]},"recipeChecksum":"%064x"}} 1]
         } else {set recipe {{"build":{"default":[]}}}}
         ::test_support::write_file $path $recipe
     }
@@ -200,6 +202,18 @@ try {
         list [dict get $res statusCode] [dict get $data demo@1.0.0 version] [dict get $data demo@2.0.0] \
             [dict get $data restricted@1.0.0] [expr {[total demo] - $before}]
     } -result {200 1.0.0 {} 0 1} -errorOutput {}
+
+    test batch-checksum {Checksum lookups do not count as recipe downloads} -body {
+        set before [total demo]
+        set res [batch_request registry_plan_handler {{"os":"Linux","arch":"x86_64","items":[
+            {"name":"demo","version":"1.0.0","field":"recipeChecksum"},
+            {"name":"demo","version":"2.0.0","field":"recipeChecksum"}]}}]
+        set values [dict get $res body]
+        set full [::tjson::json_to_simple [dict get [request demo 1.0.0] body]]
+        list [dict get $res statusCode] [expr {[string first {"demo@2.0.0":null} $values] >= 0}] \
+            [expr {[dict get [::tjson::json_to_simple $values] demo@1.0.0] eq [dict get $full recipeChecksum]}] \
+            [expr {[total demo] - $before}]
+    } -result {200 1 1 1}
 
     test batch-outcomes {A validated batch records only its supplied success and failure} -body {
         set event {{"name":"demo","version":"1.0.0","os":"Linux","arch":"x86_64",

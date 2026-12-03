@@ -73,11 +73,12 @@ Static Tcl extensions are intended for embedding, not `package require` loading.
 
 ## Batch requests
 
-`GET /registry/batch/capabilities` advertises `{"batch":1}`. A client can send up
+`GET /registry/batch/capabilities` advertises `{"batch":1,"recipeChecksum":1}`. A client can send up
 to 64 names to `POST /registry/batch/packages` for version maps or existence
 checks. After resolving dependencies, it can send exact name/version pairs and a
-platform to `POST /registry/batch/plan`. Each item selects a build recipe or
-language labels. Missing items have the value `false`. The request schemas are
+platform to `POST /registry/batch/plan`. Each item selects a build recipe, language labels, or the `recipeChecksum`
+field. The checksum selector returns a digest for pinned recipes and JSON null
+for recipes without an archive pin. Missing items have the value `false`. The request schemas are
 in `schemas/registry-packages.json` and `schemas/registry-plan.json`.
 
 A response containing multiple items that exceeds 2 MiB returns HTTP 413 so the

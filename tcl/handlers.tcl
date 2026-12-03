@@ -436,6 +436,10 @@ proc render_registry_recipe {stored package_version os machine} {
                 install_script $spec_build_typed]] \
         result_handle
 
+    if {[::tjson::has_object_item $spec_handle recipeChecksum]} {
+        ::tjson::add_item_to_object $result_handle recipeChecksum \
+            [::tjson::to_typed [::tjson::get_object_item $spec_handle recipeChecksum]]
+    }
     if {[::tjson::has_object_item $spec_handle externalDependencies]} {
         ::tjson::add_item_to_object $result_handle externalDependencies \
             [::tjson::to_typed [::tjson::get_object_item $spec_handle externalDependencies]]
@@ -616,7 +620,7 @@ proc get_catchall_handler {ctx req} {
 }
 
 proc registry_capabilities_handler {ctx req} {
-    return [::twebserver::build_response 200 application/json {{"batch":1}}]
+    return [::twebserver::build_response 200 application/json {{"batch":1,"recipeChecksum":1}}]
 }
 
 # Leave headroom for the Lambda HTTP response envelope. Clients split a 413
@@ -683,10 +687,14 @@ proc registry_plan_handler {ctx req} {
         ::site::database
         dict for {field pairs} $groups {
             set columns [expr {$field eq "recipe" ? "name version pkg_id recipe patches" : "name version languages"}]
+            if {$field eq "recipeChecksum"} {set columns {name version recipe}}
             foreach row [::telemetry::registry_batch_rows $columns {} $pairs] {
                 set name [dict get $row name]
                 set version [dict get $row version]
-                if {$field eq "languages"} {
+                if {$field eq "recipeChecksum"} {
+                    set fields [lindex [::tjson::json_to_typed [dict get $row recipe]] 1]
+                    dict set result "$name@$version" [dict getdef $fields recipeChecksum {N null}]
+                } elseif {$field eq "languages"} {
                     dict set result "$name@$version" [::tjson::json_to_typed [dict get $row languages]]
                 } else {
                     set recipe [render_registry_recipe $row $version $os $arch]
