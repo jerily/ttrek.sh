@@ -138,8 +138,15 @@ download rising $now 13
 download rising [expr {$now + 1}] 14
 download rising [expr {$now - 1}] 15 unlisted
 download ghost [expr {$now - 1}] 16
-::telemetry::event req_pkg_install_event -env [format %064x 1] -pkg_name install-only -pkg_version 1.0.0 \
-    -os Linux -arch x86_64 -install_outcome 1 -install_is_toplevel 0
+# A download and a direct install from the same machine count once. Another
+# package has twelve dependency install reports and no recipe request.
+::telemetry::event req_pkg_install_event -env [format %064x 1] -pkg_name rising -pkg_version 2.0.0 \
+    -os Darwin -arch arm64 -install_outcome 1 -install_is_toplevel 1
+for {set i 0} {$i < 12} {incr i} {
+    ::telemetry::event req_pkg_install_event -env [format %064x 1] -pkg_name install-only -pkg_version 1.0.0 \
+        -os Linux -arch x86_64 -install_outcome [expr {$i > 0}] -install_is_toplevel 0
+}
+sql {UPDATE req_pkg_install_event SET timestamp = :stamp} [dict create stamp [expr {$now - 2*86400 - 1}]]
 ::telemetry::initdb
 set snapshot [::package_tracker::aggregate $now]
 
@@ -153,8 +160,16 @@ test tracker-windows {Half-open windows deduplicate machines across days and ver
 test tracker-rankings {Popular and Trending use distinct measures; low baselines and repeated registrations cannot trend} -body {
     list [lindex [names $snapshot popular] 0] [names $snapshot trending] \
         [expr {"ghost" ni [names $snapshot popular]}] [dict get $snapshot packages repeated-env current] \
-        [expr {"install-only" ni [names $snapshot popular]}]
+        [dict get $snapshot packages install-only current]
 } -result {popular rising 1 1 1}
+
+test tracker-install-activity {Dependency-only installs include repeated attempts and failures; overlapping events share a machine} -body {
+    set only [dict get $snapshot packages install-only]
+    set mixed [dict get $snapshot packages rising]
+    list [dict get $only total] [dict get $only recipe_requests] [dict get $only install_reports] \
+        [dict get $only dependency_reports] [dict get $only active_days] [dict get $mixed total] \
+        [dict get $mixed install_reports] [dict get $mixed dependency_reports]
+} -result {1 0 12 12 1 12 1 0}
 
 test tracker-limit {Every section is capped at 5 with stable tie ordering} -body {
     list [llength [names $snapshot new]] [expr {[names $snapshot new] eq [names [::package_tracker::aggregate $now] new]}] \
@@ -169,24 +184,27 @@ test tracker-chart {Daily unique counts preserve zeros and partial days; returni
         [expr {[llength [lsearch -all -inline -index 3 $days 0]] > 0}]
 } -result {19 12 1 1 1}
 
-test tracker-short-history {A young recipe-request history suppresses Trending} -body {
+test tracker-short-history {A young activity history suppresses Trending} -body {
     set early [::package_tracker::aggregate [expr {$now - 25*86400}]]
     list [dict get $early meta trend_ready] [names $early trending]
 } -result {0 {}}
 
-test tracker-sql-index {Both backends can use the recipe time index for bounded aggregation} -body {
-    set query {SELECT pkg_id FROM req_reg_get_pkg_spec
-        WHERE timestamp >= :start AND timestamp < :finish}
+test tracker-sql-index {Recipe and install windows have time-leading indexes} -body {
     set params [dict create start [expr {$now-30*86400}] finish $now]
-    if {$admin eq {}} {set plan [sql "EXPLAIN QUERY PLAN $query" $params]
-    } else {
-        ::telemetry::transaction {
-            sql {SET LOCAL enable_seqscan = off}
-            set plan [sql "EXPLAIN $query" $params]
+    set indexed {}
+    foreach {table index} {req_reg_get_pkg_spec idx_recipe_download_time req_pkg_install_event idx_install_activity_time} {
+        set query "SELECT pkg_id FROM $table WHERE timestamp >= :start AND timestamp < :finish"
+        if {$admin eq {}} {set plan [sql "EXPLAIN QUERY PLAN $query" $params]
+        } else {
+            ::telemetry::transaction {
+                sql {SET LOCAL enable_seqscan = off}
+                set plan [sql "EXPLAIN $query" $params]
+            }
         }
+        lappend indexed [expr {[string first $index $plan] >= 0}]
     }
-    expr {[string first idx_recipe_download_time $plan] >= 0}
-} -result 1
+    set indexed
+} -result {1 1}
 
 set valkey_process {}
 set valkey_available [expr {[auto_execok valkey-server] ne {}}]
@@ -200,7 +218,7 @@ if {$valkey_available} {
 }
 
 test tracker-cache {One atomically published generation serves rankings and package charts} -constraints valkey -body {
-    ::package_tracker::cache SET ttrek:package-tracker:v2:lock fixture EX 240
+    ::package_tracker::cache SET ttrek:package-tracker:v3:lock fixture EX 240
     set ::tracker_writes 0
     proc count_tracker_writes {command args} {
         if {[lindex $command 1] eq "HSET"} {incr ::tracker_writes}
@@ -215,9 +233,9 @@ test tracker-cache {One atomically published generation serves rankings and pack
         [llength [dict get [::package_tracker::read] new rows]] $::tracker_writes
 } -result [list 12 $now 5 1]
 
-test tracker-metric-format {Installation snapshots cannot be displayed as unique downloads} -constraints valkey -body {
+test tracker-metric-format {Download-only snapshots cannot be displayed as combined activity} -constraints valkey -body {
     set old $snapshot
-    dict set old meta format 1
+    dict set old meta format 2
     ::package_tracker::publish $old fixture
     ::package_tracker::read
 } -cleanup {::package_tracker::publish $snapshot fixture} -result {}
@@ -229,10 +247,10 @@ test tracker-previous-limit {Existing ten-entry snapshots remain available and a
         dict set row name [format new-%02d $i]
         lappend rows $row
     }
-    ::package_tracker::cache HSET ttrek:package-tracker:v2:active new [::package_tracker::json [dict create rows $rows]]
+    ::package_tracker::cache HSET ttrek:package-tracker:v3:active new [::package_tracker::json [dict create rows $rows]]
     lmap row [dict get [::package_tracker::read] new rows] {dict get $row name}
 } -cleanup {
-    ::package_tracker::cache HSET ttrek:package-tracker:v2:active new \
+    ::package_tracker::cache HSET ttrek:package-tracker:v3:active new \
         [::package_tracker::json [dict create rows [dict get $snapshot rankings new]]]
 } -result {new-00 new-01 new-02 new-03 new-04}
 
@@ -241,7 +259,7 @@ test tracker-fencing {An expired worker cannot replace a newer snapshot} -constr
     dict set old meta as_of [expr {$now - 3600}]
     set failed [catch {::package_tracker::publish $old expired}]
     list $failed [expr {[dict get [::package_tracker::read] meta as_of] == $now}] \
-        [::package_tracker::cache EXISTS ttrek:package-tracker:v2:staged:expired]
+        [::package_tracker::cache EXISTS ttrek:package-tracker:v3:staged:expired]
 } -result {1 1 0}
 
 test tracker-overlap {Refresh skips when another task holds the lease} -constraints valkey -body {
@@ -249,17 +267,17 @@ test tracker-overlap {Refresh skips when another task holds the lease} -constrai
 } -result skipped
 
 test tracker-refresh-failure {An aggregation failure retains the previous snapshot and releases its lease} -constraints valkey -setup {
-    ::package_tracker::cache DEL ttrek:package-tracker:v2:lock
+    ::package_tracker::cache DEL ttrek:package-tracker:v3:lock
     rename ::package_tracker::aggregate ::package_tracker::saved_aggregate
     proc ::package_tracker::aggregate {args} {error "Database unavailable"}
 } -body {
     set failed [catch {::package_tracker::refresh}]
     list $failed [expr {[dict get [::package_tracker::read] meta as_of] == $now}] \
-        [::package_tracker::cache EXISTS ttrek:package-tracker:v2:lock]
+        [::package_tracker::cache EXISTS ttrek:package-tracker:v3:lock]
 } -cleanup {
     rename ::package_tracker::aggregate {}
     rename ::package_tracker::saved_aggregate ::package_tracker::aggregate
-    ::package_tracker::cache SET ttrek:package-tracker:v2:lock fixture EX 240
+    ::package_tracker::cache SET ttrek:package-tracker:v3:lock fixture EX 240
 } -result {1 1 0}
 
 test tracker-stale {Old snapshots are visibly delayed and expire after 24 hours} -constraints valkey -body {
@@ -294,6 +312,12 @@ test tracker-render {Tracker, widget and overview render real data and filter wi
     }
 } -result {1 1 1 1 1}
 
+test tracker-render-dependencies {Reports from the same machine appear on the package page even without a recipe request} -constraints valkey -body {
+    set html [dict get [get_package_page_handler {} {headers {} pathParameters {package_name install-only}}] body]
+    list [string match {*<strong>1</strong> active machine</p>*} $html] \
+        [string match {*0 identified recipe downloads*12 reported install attempts (12 as a dependency)*} $html]
+} -result {1 1}
+
 test tracker-populated-tabs {Only populated categories get tabs and the first populated panel is usable without JavaScript} -constraints valkey -body {
     set partial $snapshot
     foreach category {new updated} {dict set partial rankings $category {}}
@@ -311,7 +335,7 @@ test tracker-populated-tabs {Only populated categories get tabs and the first po
 } -cleanup {::package_tracker::publish $snapshot fixture} -result {2 2 1 1 1 1 1 1}
 
 test tracker-task {The private task dispatcher exposes manual refresh} -constraints valkey -body {
-    ::package_tracker::cache DEL ttrek:package-tracker:v2:lock
+    ::package_tracker::cache DEL ttrek:package-tracker:v3:lock
     set response [::tjson::json_to_simple [::site_patch::run task_refresh_package_tracker {}]]
     list [dict get $response ok] [dict get $response task] [dict get $response completed]
 } -result {1 task_refresh_package_tracker refreshed}
@@ -329,8 +353,8 @@ if {$valkey_available && [info exists ::env(TRACKER_RENDER_DIR)]} {
 test tracker-unavailable {Missing or corrupt caches hide the widget while browsing and the tracker page remain usable} -constraints valkey -body {
     set results {}
     foreach state {missing corrupt} {
-        if {$state eq "missing"} {::package_tracker::cache DEL ttrek:package-tracker:v2:active
-        } else {::package_tracker::cache HSET ttrek:package-tracker:v2:active meta broken}
+        if {$state eq "missing"} {::package_tracker::cache DEL ttrek:package-tracker:v3:active
+        } else {::package_tracker::cache HSET ttrek:package-tracker:v3:active meta broken}
         set page [dict get [get_packages_page_handler {} {}] body]
         set tracker [dict get [get_package_tracker_page_handler {} {}] body]
         lappend results [list [::package_tracker::read] [expr {[string first data-tracker-bar $page] < 0}] \
@@ -340,7 +364,7 @@ test tracker-unavailable {Missing or corrupt caches hide the widget while browsi
 } -result {{{} 1 1 1} {{} 1 1 1}}
 
 test tracker-empty {A valid snapshot without ranked packages does not show an empty discovery bar} -constraints valkey -body {
-    ::package_tracker::cache SET ttrek:package-tracker:v2:lock fixture EX 240
+    ::package_tracker::cache SET ttrek:package-tracker:v3:lock fixture EX 240
     set empty $snapshot
     foreach category {new updated popular trending} {dict set empty rankings $category {}}
     ::package_tracker::publish $empty fixture
@@ -349,9 +373,9 @@ test tracker-empty {A valid snapshot without ranked packages does not show an em
 } -result {1 1}
 
 test tracker-corrupt-field {Malformed package statistics cannot break an overview page} -constraints valkey -body {
-    ::package_tracker::cache SET ttrek:package-tracker:v2:lock fixture EX 240
+    ::package_tracker::cache SET ttrek:package-tracker:v3:lock fixture EX 240
     ::package_tracker::publish $snapshot fixture
-    ::package_tracker::cache HSET ttrek:package-tracker:v2:active pkg:rising {{"total":3}}
+    ::package_tracker::cache HSET ttrek:package-tracker:v3:active pkg:rising {{"total":3}}
     set html [dict get [get_package_page_handler {} {headers {} pathParameters {package_name rising}}] body]
     list [expr {[string first {class="package-surface package-activity"} $html] < 0}] \
         [expr {[string first {ttrek install rising} $html] >= 0}]

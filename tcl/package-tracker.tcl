@@ -7,7 +7,7 @@ namespace eval ::package_tracker {
     variable client {}
     variable private {}
     variable settings {}
-    variable prefix {ttrek:package-tracker:v2}
+    variable prefix {ttrek:package-tracker:v3}
     variable limit 5
     variable defaults {min_current 10 min_previous 5 min_delta 5 min_growth 25}
 }
@@ -68,7 +68,8 @@ proc ::package_tracker::typed_record {record} {
         } elseif {$key eq "thresholds"} {
             dict set fields $key [typed_record $value]
         } elseif {$key in {format as_of history_start trend_ready start recent_start baseline_start
-                total current previous delta growth active_days count timestamp partial available
+                total recipe_requests install_reports dependency_reports current previous delta growth
+                active_days count timestamp partial available
                 min_current min_previous min_delta min_growth stale chart_ready has_entries}} {
             dict set fields $key [list N $value]
         } else {dict set fields $key [list S $value]}
@@ -87,7 +88,7 @@ proc ::package_tracker::require_numbers {record keys {minimum 0}} {
 
 proc ::package_tracker::validate_field {field value} {
     if {[string match pkg:* $field]} {
-        require_numbers $value {total current previous active_days}
+        require_numbers $value {total recipe_requests install_reports dependency_reports current previous active_days}
         require_numbers $value delta -9223372036854775808
         if {![string is double -strict [dict get $value growth]]} {error "Invalid tracker growth"}
         set days [dict get $value days]
@@ -144,32 +145,42 @@ proc ::package_tracker::aggregate {{now {}}} {
             ::tpersist::_raw $connection {SET LOCAL statement_timeout = '20s'}
         }
         set catalog [::recipe_search::catalog_entries [::telemetry::registry_catalog]]
-        # The time-leading index bounds work to 30 days. Aggregate daily rows in
-        # SQL; never transfer individual events or environment identifiers.
-        set activity [::tpersist::_raw $connection {
-            SELECT n.name, CAST(ev.timestamp / 86400 AS BIGINT) AS day, COUNT(DISTINCT e.hash) AS total
-            FROM req_reg_get_pkg_spec ev
-            JOIN environments e ON e.env_id = ev.env_id
-            JOIN packages p ON p.pkg_id = ev.pkg_id
-            JOIN package_names n ON n.pkg_name_id = p.pkg_name_id
-            WHERE ev.timestamp >= :start AND ev.timestamp < :cutoff AND p.listed = 1
-            GROUP BY n.name, CAST(ev.timestamp / 86400 AS BIGINT)
-        } $params]
-        # Deduplicate independently over each full window, never by summing
-        # daily unique counts. Versions and registration changes share a hash.
-        set unique [::tpersist::_raw $connection {
-            SELECT n.name, COUNT(DISTINCT e.hash) AS total,
-                COUNT(DISTINCT CASE WHEN ev.timestamp >= :recent THEN e.hash END) AS current,
-                COUNT(DISTINCT CASE WHEN ev.timestamp >= :baseline AND ev.timestamp < :recent THEN e.hash END) AS previous
-            FROM req_reg_get_pkg_spec ev
-            JOIN environments e ON e.env_id = ev.env_id
-            JOIN packages p ON p.pkg_id = ev.pkg_id
-            JOIN package_names n ON n.pkg_name_id = p.pkg_name_id
-            WHERE ev.timestamp >= :start AND ev.timestamp < :cutoff AND p.listed = 1
-            GROUP BY n.name
-        } $params]
+        # Keep every report for the event counts. DISTINCT hash below merges a
+        # download and install from the same machine, even across registrations.
+        set events {
+            WITH events AS (
+                SELECT timestamp, pkg_id, env_id, 0 AS install, 0 AS dependency
+                FROM req_reg_get_pkg_spec WHERE timestamp >= :start AND timestamp < :cutoff
+                UNION ALL
+                SELECT timestamp, pkg_id, env_id, 1, CASE WHEN install_is_toplevel = 0 THEN 1 ELSE 0 END
+                FROM req_pkg_install_event WHERE timestamp >= :start AND timestamp < :cutoff
+            ), activity AS (
+                SELECT n.name, e.hash, ev.timestamp, ev.install, ev.dependency
+                FROM events ev
+                JOIN environments e ON e.env_id = ev.env_id
+                JOIN packages p ON p.pkg_id = ev.pkg_id
+                JOIN package_names n ON n.pkg_name_id = p.pkg_name_id
+                WHERE p.listed = 1
+            )
+        }
+        set activity [::tpersist::_raw $connection "$events
+            SELECT name, CAST(timestamp / 86400 AS BIGINT) AS day, COUNT(DISTINCT hash) AS total
+            FROM activity GROUP BY name, CAST(timestamp / 86400 AS BIGINT)
+        " $params]
+        set unique [::tpersist::_raw $connection "$events
+            SELECT name, COUNT(DISTINCT hash) AS total,
+                COUNT(DISTINCT CASE WHEN timestamp >= :recent THEN hash END) AS current,
+                COUNT(DISTINCT CASE WHEN timestamp >= :baseline AND timestamp < :recent THEN hash END) AS previous,
+                COUNT(*) - SUM(install) AS recipe_requests, SUM(install) AS install_reports,
+                SUM(dependency) AS dependency_reports
+            FROM activity GROUP BY name
+        " $params]
         set history [::tpersist::_raw $connection {
-            SELECT MIN(timestamp) AS since FROM req_reg_get_pkg_spec WHERE timestamp < :cutoff
+            SELECT MIN(first_event) AS since FROM (
+                SELECT MIN(timestamp) AS first_event FROM req_reg_get_pkg_spec WHERE timestamp < :cutoff
+                UNION ALL
+                SELECT MIN(timestamp) AS first_event FROM req_pkg_install_event WHERE timestamp < :cutoff
+            ) first_events
         } [dict create cutoff $now]]
     }
     set history_start 0
@@ -177,12 +188,12 @@ proc ::package_tracker::aggregate {{now {}}} {
         set history_start [dict get [lindex $history 0] since]
     }
     set ready [expr {$history_start > 0 && $history_start <= $baseline}]
-    set meta [dict create format 2 as_of $now start $start recent_start $recent baseline_start $baseline \
+    set meta [dict create format 3 as_of $now start $start recent_start $recent baseline_start $baseline \
         history_start $history_start trend_ready $ready thresholds $limits]
     set packages {}
     dict for {name entry} $catalog {
-        dict set packages $name [dict create total 0 current 0 previous 0 delta 0 growth 0 \
-            active_days 0 days {}]
+        dict set packages $name [dict create total 0 recipe_requests 0 install_reports 0 dependency_reports 0 \
+            current 0 previous 0 delta 0 growth 0 active_days 0 days {}]
     }
     set buckets {}
     foreach row $activity {
@@ -196,7 +207,7 @@ proc ::package_tracker::aggregate {{now {}}} {
     foreach row $unique {
         set name [dict get $row name]
         if {![dict exists $packages $name]} continue
-        foreach key {total current previous} {dict set packages $name $key [dict get $row $key]}
+        foreach key {total current previous recipe_requests install_reports dependency_reports} {dict set packages $name $key [dict get $row $key]}
     }
     set rankings [dict create new {} updated {} popular {} trending {}]
     dict for {name entry} $catalog {
@@ -306,7 +317,7 @@ proc ::package_tracker::read {{name {}}} {
         require_numbers $meta {format as_of start recent_start baseline_start history_start trend_ready}
         variable defaults
         require_numbers [dict get $meta thresholds] [dict keys $defaults] 1
-        if {[dict get $meta format] != 2 || ![string is entier -strict [dict get $meta as_of]] ||
+        if {[dict get $meta format] != 3 || ![string is entier -strict [dict get $meta as_of]] ||
                 [dict get $meta as_of] > $now + 60 || $now - [dict get $meta as_of] >= 86400} {return {}}
         dict set meta stale [expr {$now - [dict get $meta as_of] > 900}]
         set result [dict create meta $meta]
@@ -331,8 +342,8 @@ proc ::package_tracker::sections {snapshot catalog} {
     foreach {id title period empty} {
         new New {First registry inclusion · last 30 days} {No new packages in the last 30 days.}
         updated {Recently Updated} {New registry versions · last 30 days} {No new versions published in the last 30 days.}
-        popular Popular {Unique recipe downloads · last 30 days} {No identified recipe downloads recorded in the last 30 days.}
-        trending Trending {Unique recipe downloads · last 7 days vs. preceding 7 days} {Not enough qualifying activity to establish a trend yet.}
+        popular Popular {Active machines · last 30 days} {No package activity reported by identified machines in the last 30 days.}
+        trending Trending {Active machines · last 7 days vs. preceding 7 days} {Not enough qualifying activity to establish a trend yet.}
     } {
         set rows {}
         if {$snapshot eq {}} {set empty {Activity is temporarily unavailable. Please check back soon.}
@@ -345,9 +356,9 @@ proc ::package_tracker::sections {snapshot catalog} {
                 if {$id in {new updated}} {
                     set metric [date [dict get $row timestamp]]
                 } elseif {$id eq "popular"} {
-                    set metric "[dict get $row count] unique downloads"
+                    set metric "[dict get $row count] active machines"
                 } else {
-                    set metric [format {+%.0f%% · %s → %s unique downloads} [dict get $row growth] [dict get $row previous] [dict get $row current]]
+                    set metric [format {+%.0f%% · %s → %s active machines} [dict get $row growth] [dict get $row previous] [dict get $row current]]
                 }
                 dict set row metric $metric
                 lappend rows $row

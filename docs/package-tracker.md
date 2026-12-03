@@ -5,8 +5,8 @@
 `/packages/tracker` shows up to **5 packages per measure**. `/package-tracker`
 redirects there. `/packages` includes a rotating summary with three packages on
 wide screens, two on intermediate screens and one on mobile. Individual package
-overviews show recipe download activity and daily charts once a package has
-downloads from at least 10 unique machines across three active UTC days.
+overviews show package activity and daily charts once a package has
+activity from at least 10 distinct machines across three active UTC days.
 
 ## Measures
 
@@ -15,27 +15,29 @@ downloads from at least 10 unique machines across three active UTC days.
   during the last 30 days. One entry per package, ordered by publication date;
   simultaneous versions prefer the higher version. Recipe edits and withdrawal
   followed by republication of the same version do not count.
-- **Popular:** unique machines downloading recipes in the last 30 days, descending.
+- **Popular:** distinct machines downloading recipes or reporting install attempts in the last 30 days, descending.
 - **Trending:** unique machines in the last 7 days compared with the preceding
   7 days, ordered by percentage growth, then absolute increase, then name.
   Defaults require 10 recent machines, 5 baseline machines, an increase of 5
   machines and 25%. Multiple registrations of the same machine hash count once.
-  Zero baselines never produce infinite percentages. At least 14 days of recipe-request history
+  Zero baselines never produce infinite percentages. At least 14 days of activity history
   must exist before comparisons are shown.
 
 Periods are half-open rolling intervals `[start, cutoff)` sharing a refresh
-cutoff. The existing `req_reg_get_pkg_spec` events join `environments` to deduplicate
-machine hashes separately for each window, across versions, platforms and repeat
-requests. Requests for dependencies count. Only currently listed versions contribute;
-installation events, page views, telemetry-only packages and withdrawn versions do not.
-Requests without a registered machine ID are excluded from unique counts. These
-counts establish neither unique people nor successful installations. Machine
-identifiers never appear in the public snapshot.
+cutoff. The tracker combines identified recipe requests (`req_reg_get_pkg_spec`)
+and reported install attempts (`req_pkg_install_event`) for currently listed versions.
+Both successful and failed installs count, whether requested directly or built as
+dependencies. Each machine hash counts once per package per window, even across
+versions, platforms and registrations. A package overview also shows the number
+of identified recipe requests and install reports, including repeats, and how
+many installs were for dependencies. Metadata lookups and page views do not count.
+The site cannot attribute anonymous downloads to a machine or see installs that
+the client never reports.
 
 UTC daily buckets cover the same 30-day interval; endpoint buckets may be partial
 and are labeled. Each bucket counts distinct machines within that day; a returning
 machine can appear on multiple days. The 30-day total is deduplicated independently,
-not summed from daily counts. Days before the earliest stored recipe-request event
+not summed from daily counts. Days before the earliest stored recipe request or install report
 are shown as unavailable. History cannot establish whether clients always supplied
 IDs or collection had interruptions.
 
@@ -46,8 +48,7 @@ Initialization seeds missing counters from existing published-package request hi
 without resetting existing counters. Historical events were recorded before response
 validation; new requests count only after a valid recipe response is prepared, and
 `latest` resolves to the actual version. This measures served recipes, not completed
-archive downloads. No new download event type is introduced. Existing identified
-events support unique rankings; anonymous requests only increment counters.
+archive downloads. Anonymous recipe requests only increment download counters.
 Both platform tables include withdrawn versions and survive registry synchronization.
 
 Optional `[package_tracker]` INI overrides are positive integers:
@@ -89,8 +90,7 @@ authoritative evidence. Refresh the tracker afterward.
 
 `tcl/package-tracker.tcl` aggregates the package and telemetry tables through
 `tpersist`. PostgreSQL uses a read-only repeatable-read transaction with 20-second
-statement limits; LOCAL uses SQLite. A time/package/environment index bounds the
-30-day activity scan. HTTP handlers never run aggregation.
+statement limits; LOCAL uses SQLite. Time indexes on both event tables bound the 30-day activity scan. HTTP handlers never run aggregation.
 
 The private Lambda event is:
 
@@ -105,8 +105,8 @@ not an HTTP route and uses the existing database and `[redis]` configuration.
 A 240-second Valkey lease prevents overlapping refreshes. An ownership token
 prevents an expired worker from publishing. A complete staged hash contains
 metadata, four rankings, and per-package chart data; atomic `RENAME` publishes
-it under `ttrek:package-tracker:v2:active`. The new namespace and format prevent
-installation-based snapshots from appearing under download labels. Readers use `HMGET` to obtain fields
+it under `ttrek:package-tracker:v3:active`. The new namespace and format prevent
+older download-only snapshots from appearing under the combined activity labels. Readers use `HMGET` to obtain fields
 from one generation. Snapshots expire after 24 hours; readers flag refreshes
 older than 15 minutes as delayed. Failed jobs retain the previous snapshot.
 Missing, corrupt or inaccessible cache data is unavailable, not zero activity.
