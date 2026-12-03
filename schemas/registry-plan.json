@@ -53,6 +53,7 @@
                     "type": "string",
                     "enum": [
                       "languages",
+                      "recipeChecksum",
                       "recipe"
                     ]
                   }
