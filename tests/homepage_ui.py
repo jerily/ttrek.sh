@@ -40,7 +40,7 @@ def check_homepage_loading(browser, base):
                 expect(page.locator('.home-showcase')).not_to_have_class('home-showcase is-enhanced')
                 expect(page.locator('.showcase-slide:visible')).to_have_count(1)
                 expect(page.locator('.showcase-controls')).to_be_hidden()
-                assert not page.locator('.showcase-slide img').first.evaluate('image => image.complete')
+                assert page.locator('.showcase-slide img').evaluate_all('images => images.every(image => !image.complete)')
                 before = geometry()
                 for kind in order:
                     blocked.remove(kind)
@@ -72,7 +72,6 @@ def check_homepage(browser, base):
     def start():
         page.goto(base + "/")
         page.mouse.move(0, 0)
-        page.locator('.showcase-slide img').first.evaluate("image => image.decode()")
         expect(page.locator('.home-showcase')).to_have_class('home-showcase is-enhanced')
         # Let IntersectionObserver deliver its initial visibility notification.
         page.clock.run_for(100)
@@ -86,7 +85,8 @@ def check_homepage(browser, base):
     start()
     dots = page.locator('.showcase-dot')
     rotation = page.locator('[data-rotation-control]')
-    assert dots.count() == 5
+    slide_count = dots.count()
+    assert slide_count == 3
     assert page.locator('.home-showcase').evaluate(
         "element => element.querySelector('button, a, input').matches('[data-rotation-control]')")
     current(0)
@@ -94,12 +94,12 @@ def check_homepage(browser, base):
     current(0)
     page.clock.run_for(1100)
     current(1)
-    for index in range(2, 5):
+    for index in range(2, slide_count):
         page.clock.run_for(12000)
         current(index)
     expect(rotation).to_have_text('Play')
     page.clock.run_for(60000)
-    current(4)
+    current(slide_count - 1)
     # Automatic changes do not move focus.
     assert page.evaluate('document.activeElement === document.body')
     rotation.click()
@@ -128,12 +128,12 @@ def check_homepage(browser, base):
     dots.nth(2).click()
     current(2)
     dots.nth(2).press('End')
-    current(4)
-    dots.nth(4).press('ArrowRight')
+    current(slide_count - 1)
+    dots.last.press('ArrowRight')
     current(0)
     dots.nth(0).press('ArrowLeft')
-    current(4)
-    dots.nth(4).press('Home')
+    current(slide_count - 1)
+    dots.last.press('Home')
     current(0)
     expect(dots.nth(0)).to_be_focused()
     expect(page.locator('[data-slide-status]')).to_have_attribute('aria-live', 'polite')
@@ -156,12 +156,12 @@ def check_homepage(browser, base):
     swipe(100)
     current(0)
     swipe(100)
-    current(4)
+    current(slide_count - 1)
     for gesture in ((-10, 0), (-50, 100), (-100, 0, True)):
         swipe(*gesture)
-        current(4)
+        current(slide_count - 1)
     page.clock.run_for(60000)
-    current(4)
+    current(slide_count - 1)
 
     for selector in ('.registry-search input', '.install-methods section:first-child .clipboard'):
         start()
@@ -218,23 +218,19 @@ def check_homepage(browser, base):
 
     # A slow next image must not hide the current slide or override a manual
     # choice when the pending decode eventually completes.
-    import re
-    pending = []
-    image_pattern = re.compile(r'.*(?:community-home\.png|/homepage/images/community)(?:\?.*)?$')
-    page.route(image_pattern, lambda route: pending.append(route))
-    page.goto(base + '/', wait_until='domcontentloaded')
-    page.mouse.move(0, 0)
-    page.locator('.showcase-slide img').first.evaluate('image => image.decode()')
-    page.wait_for_timeout(100)
+    start()
+    page.locator('.showcase-slide').nth(1).evaluate("""slide => {
+        const image = new Image();
+        const delay = new Promise(resolve => { window.finishDecode = resolve; });
+        image.decode = () => { image.dataset.decoding = 'true'; return delay; };
+        slide.append(image);
+    }""")
     page.clock.run_for(16000)
     current(0)
-    assert pending, 'The next screenshot should be preloaded'
+    expect(page.locator('.showcase-slide img[data-decoding="true"]')).to_have_count(1)
     dots.nth(2).click()
     current(2)
-    for route in pending:
-        route.fallback()
-    page.unroute(image_pattern)
-    page.locator('.showcase-slide img').nth(1).evaluate('image => image.decode()')
+    page.evaluate('window.finishDecode()')
     page.clock.run_for(60000)
     current(2)
 
@@ -245,7 +241,7 @@ def check_homepage(browser, base):
         start()
         expect(rotation).to_have_text('Play')
         positions = []
-        for index in range(5):
+        for index in range(slide_count):
             dots.nth(index).click()
             positions.append(page.locator('.registry-search').evaluate('element => element.offsetTop'))
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
@@ -253,11 +249,11 @@ def check_homepage(browser, base):
                 'element => element.scrollWidth <= element.clientWidth'), (width, index)
         assert len(set(positions)) == 1, (width, positions)
     page.evaluate("document.documentElement.style.fontSize = '32px'")
-    for index in range(5):
+    for index in range(slide_count):
         dots.nth(index).click()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.clock.run_for(60000)
-    current(4)
+    current(slide_count - 1)
     rotation.click()
     page.mouse.move(0, 0)
     page.clock.run_for(15100)
@@ -269,7 +265,7 @@ def check_homepage(browser, base):
     plain = browser.new_context(java_script_enabled=False, viewport={"width": 390, "height": 1000})
     page = plain.new_page()
     page.goto(base + '/')
-    expect(page.locator('.showcase-slide')).to_have_count(5)
+    expect(page.locator('.showcase-slide')).to_have_count(slide_count)
     for slide in page.locator('.showcase-slide').all():
         expect(slide).to_be_visible()
         expect(slide.locator('.showcase-link')).to_be_visible()

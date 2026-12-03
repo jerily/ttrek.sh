@@ -14,8 +14,8 @@ master_template=request-monitor-master.html.jinja
 history_max_events=10000
 
 [releases]
-version=1.9.0
-prefix=ttrek/1.9.0
+version=2.0.0
+prefix=ttrek/2.0.0
 checksums_file=etc/releases.json
 
 [content_images]
