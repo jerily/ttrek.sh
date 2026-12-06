@@ -66,6 +66,11 @@ are accepted; paths and symbolic links are rejected. Optional `args` are resolve
 into literal shell arguments before runtime arguments. Inline scripts remain
 accepted for compatibility. Missing referenced files fail the whole sync.
 
+With an explicit package, for example `{"package":"<self>","file":"bin/demo"}`,
+synchronization stores the reference and its optional arguments. At run time
+ttrek resolves the path inside the installed package that declared the script.
+A literal package name selects that installed package's versioned directory.
+
 Registry recipes use `if: "+static"` for optional static build settings.
 Enable them with `ttrek gen-script -static` or `useFlags: ["+static"]` in the project.
 Without the flag, recipes keep their normal defaults.

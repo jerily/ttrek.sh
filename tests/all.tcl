@@ -732,6 +732,32 @@ test registry-script-files-2 {Reject missing files, paths and invalid reference 
     set errors
 } -result {1 1 1 1 1 1 1 1}
 
+test registry-package-files-1 {API serves package file references without opening them in the registry} -body {
+    set scripts [dict create start {M {package {S <self>} file {S bin/start.sh} args {L {{S preset}}}}} \
+        other {M {package {S self} file {S bin/check}}}]
+    writeFile [file join $recipe_dir ttrek.json] [::tjson::typed_to_json \
+        [list M [list dependencies {M {}} scripts [list M $scripts] build {M {default {L {}}}}]]]
+    ::telemetry::sync_registry_metadata $registry_fixture
+    set response [get_package_spec_handler {} [dict create pathParameters \
+        {package_name file-demo package_version 1.0.0 os Linux machine x86_64}]]
+    set spec [::tjson::json_to_simple [body $response]]
+    list [dict get $response status] [dict get $spec scripts start] [dict get $spec scripts other]
+} -result {200 {package <self> file bin/start.sh args preset} {package self file bin/check}}
+
+test registry-package-files-2 {Reject invalid package names and package-relative paths} -body {
+    set errors {}
+    foreach ref {
+        {M {package {S {}} file {S bin/start.sh}}}
+        {M {package {N 1} file {S bin/start.sh}}}
+        {M {package {S ../pkg} file {S bin/start.sh}}}
+        {M {package {S <self>} file {S ../outside}}}
+        {M {package {S <self>} file {S /outside}}}
+    } {
+        lappend errors [catch {::registry_metadata::resolve_scripts [list M [list demo $ref]] $recipe_dir}]
+    }
+    set errors
+} -result {1 1 1 1 1}
+
 test registry-script-files-3 {Reject symbolic links, directories and NUL bytes} -setup {
     file link -symbolic [file join $recipe_dir linked.sh] [file join $recipe_dir demo.sh]
     file mkdir [file join $recipe_dir folder.sh]

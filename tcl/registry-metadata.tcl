@@ -43,9 +43,9 @@ proc ::registry_metadata::resolve_scripts {scripts_typed directory} {
             continue
         }
         if {$type ne "M" || ![dict exists $value file] ||
-            [dict size $value] != 1 + [dict exists $value args] ||
+            [dict size $value] != 1 + [dict exists $value args] + [dict exists $value package] ||
             [lindex [dict get $value file] 0] ne "S"} {
-            error "recipe scripts must have string bodies or a file reference with optional args"
+            error "recipe scripts must have string bodies or a file reference with optional package and args"
         }
         set presets {}
         if {[dict exists $value args]} {
@@ -58,6 +58,18 @@ proc ::registry_metadata::resolve_scripts {scripts_typed directory} {
             }
         }
         set filename [lindex [dict get $value file] 1]
+        if {[dict exists $value package]} {
+            lassign [dict get $value package] kind package
+            if {$kind ne "S" || ($package ne "<self>" && ($package in {. ..} || ![regexp {^[A-Za-z0-9._+-]+$} $package]))} {
+                error "script package must be a package name or <self>"
+            }
+            if {$filename eq {} || [string first \x00 $filename] >= 0 ||
+                [file pathtype $filename] ne "relative" || ".." in [file split $filename]} {
+                error "script file must be a nonempty relative path without '..'"
+            }
+            lappend result $name $script
+            continue
+        }
         if {![regexp {^[A-Za-z0-9._+-]+$} $filename] || $filename in {. ..}} {
             error "Invalid recipe script filename"
         }
