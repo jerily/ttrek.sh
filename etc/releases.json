@@ -101,7 +101,12 @@
     },
     "2.1.0": {
       "linux-amd64-glibc": "4c7a6506943016e101e45aeea4ae5791b1f8121eff36e4db1dd4dde8ff5712cd",
-      "linux-amd64-musl": "c1d3a3fabce24130a97db76c1ab064f754da85a1e571c83322a628674eb5b6ee"
+      "linux-amd64-musl": "c1d3a3fabce24130a97db76c1ab064f754da85a1e571c83322a628674eb5b6ee",
+      "linux-arm64-glibc": "55c3db43eb01a5ed2bc7600cdb84f899aa12b91214518028772e0f26d5c29703",
+      "linux-arm64-musl": "02568f22da4b2cea025a51b24ff6795c3576ba3e2f052c950dd24e2ccb87ac7a",
+      "macos-arm64": "52cfcccecf1e42d41048aee3cae8d63a404e2b934830d116bb75c77699e14191",
+      "macos-universal2": "936e8fcebd76bb1eeb5f428e6c7a7754ed66738c493ea6645f4abd3cba40407f",
+      "macos-x86_64": "5aad8a13d387c3911acf7a4f82189522477bcdaa00fefd35a9fac4eb79eb8a40"
     }
   }
 }
