@@ -98,6 +98,10 @@
       "macos-arm64": "8bb2f7ed4a90dc2b1541206ee13268ca58523e9e1b758f19322a713b990f4d1e",
       "macos-universal2": "3f2bd3f7d85d08bf62c44a0ececc4d7a8c323193a0139c97ae5767cb0b3a9b9f",
       "macos-x86_64": "8fb0592d980f45852331ff1b81b1062c8e29233c67c6a84c1b356d5b349c20c9"
+    },
+    "2.1.0": {
+      "linux-amd64-glibc": "4c7a6506943016e101e45aeea4ae5791b1f8121eff36e4db1dd4dde8ff5712cd",
+      "linux-amd64-musl": "c1d3a3fabce24130a97db76c1ab064f754da85a1e571c83322a628674eb5b6ee"
     }
   }
 }
