@@ -19,10 +19,10 @@
       "label": "Latest blog post",
       "kicker": "From the blog",
       "link_text": "Read the latest post",
-      "path": "/2026-12-03-ttrek-200-tcl-9-and-package-checksums",
-      "description": "Most of ttrek now runs on Tcl 9. See how it picks compatible package versions and checks the files it downloads.",
-      "version": "2.0.0",
-      "note": "Package checksums, from download to rebuild."
+      "path": "/2026-12-07-ttrek-210-package-scoped-script-launchers",
+      "description": "Give your package a start command that runs its own bin/start.sh, even after an upgrade.",
+      "version": "2.1.0",
+      "note": "Updates prune empty directories and preserve the final newline in ttrek.json."
     },
     {
       "id": "packages",
