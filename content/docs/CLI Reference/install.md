@@ -80,7 +80,9 @@ not as direct dependencies.
 New or changed packages and their transitive reverse dependencies (packages
 that depend on them) are installed in dependency order. Unchanged forward
 dependencies and unrelated packages are not rebuilt. The `preInstall` and
-`postInstall` project hooks run around the install operation.
+`postInstall` project hooks run before and after installation. Starting with
+ttrek 2.2.0, both hooks start in the directory where you invoked `ttrek install`.
+Use `$PROJECT_INSTALL_DIR` to access installed files.
 
 ## Build files and installed state
 
