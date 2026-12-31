@@ -53,7 +53,11 @@ with a recipe containing scripts. Use the same `-u` or `-g` mode when reinstalli
 
 ## Execution environment
 
-Scripts run in the installation directory with its `bin` directory on `PATH`
-and its libraries on `LD_LIBRARY_PATH`. `PROJECT_HOME` is the project root and
-`PROJECT_INSTALL_DIR` is the absolute installation prefix. `SHELL` must be set.
+Starting with ttrek 2.2.0, commands and named scripts keep the directory where
+you invoked `ttrek run`. This includes package scripts and user and global
+environments. In 2.1.0 they start in the installation directory.
+
+`PROJECT_HOME` is the project root and `PROJECT_INSTALL_DIR` is the absolute
+installation prefix. ttrek puts the prefix's `bin` directory first on `PATH`
+and sets `LD_LIBRARY_PATH` to its `lib` directory. Named scripts require `SHELL`.
 Store runtime data outside `ttrek-venv` so package operations do not manage it.

@@ -103,13 +103,16 @@ places `ttrek-venv/local/bin` first on `PATH`, sets `LD_LIBRARY_PATH` to
 | `PROJECT_HOME` | The project directory containing `ttrek.json`. |
 | `PROJECT_INSTALL_DIR` | The project's `ttrek-venv/local` directory. |
 
-Commands start with `ttrek-venv/local` as their working directory. To run an
-application file in the project root, pass its absolute path. For example,
-from the project root, after creating `app.tcl`:
+Starting with ttrek 2.2.0, commands and named scripts keep your current
+directory. If `app.tcl` is in the project root, you can run it from there
+with a relative path.
 
 ```sh
-ttrek run tclsh9.1 "$PWD/app.tcl"
+ttrek run tclsh9.1 app.tcl
 ```
+
+In 2.1.0, commands start in `ttrek-venv/local`. From the project root, use
+`ttrek run tclsh9.1 "$PWD/app.tcl"` to pass an absolute path.
 
 Within Tcl code, use `PROJECT_HOME` to locate project files and persistent
 data independently of the working directory:
