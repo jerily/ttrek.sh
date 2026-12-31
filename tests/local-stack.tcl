@@ -44,15 +44,15 @@ try {
     set extraTarget macos-universal2
     set extraBinary [binary format a*c* {uploaded release bytes} {0 255}]
     set extraChecksum [sha256 $extraBinary]
-    write_file [file join $seed ttrek-local ttrek 2.1.0 $extraTarget ttrek] {old seed bytes}
+    write_file [file join $seed ttrek-local ttrek 2.2.0 $extraTarget ttrek] {old seed bytes}
     set manifest [file join $temporary releases.json]
     set data {}
     foreach {mode checksum} [list local $extraChecksum prod [string repeat a 64]] {
-        dict set data $mode [list M [dict create 2.1.0 [list M [dict create $extraTarget [list S $checksum]]]]]
+        dict set data $mode [list M [dict create 2.2.0 [list M [dict create $extraTarget [list S $checksum]]]]]
     }
     write_file $manifest [::tjson::typed_to_json [list M $data]]
     set config [file join $temporary config.ini]
-    write_file $config "\[releases\]\nversion=2.1.0\nchecksums_file=$manifest\n\n\[account\]\ndb_dialect=sqlite\norigin=http://localhost:$port\nrequire_https_origin=false\nrequire_email_delivery=false\n\n\[redis\]\nport=$cachePort\nssl=false\n"
+    write_file $config "\[releases\]\nversion=2.2.0\nchecksums_file=$manifest\n\n\[account\]\ndb_dialect=sqlite\norigin=http://localhost:$port\nrequire_https_origin=false\nrequire_email_delivery=false\n\n\[redis\]\nport=$cachePort\nssl=false\n"
     # The test owns the cache; application launchers only use its explicit INI settings.
     set server [expr {[info exists ::env(VALKEY_SERVER)] ? $::env(VALKEY_SERVER) : "valkey-server"}]
     set cacheProcess [::test_support::start [list $server --bind 127.0.0.1 --port $cachePort \
@@ -101,7 +101,7 @@ try {
         /blog/2026-11-07-ttrek-100-is-now-public {Kostiantyn Kushnir}
         /docs/getting-started {ttrek init -y} /docs/registries private-ttrek-registry
         /docs/_assets/style.css .cards /packages {<article class="package-card">} /search?q=web twebserver
-        /registry/autocomplete?q=web twebserver /package/tcl 9.1.0
+        /registry/autocomplete?q=tweb twebserver /package/tcl 9.1.0
         /package/web-static-blog 1.0.0 /registry/web-static-wiki 1.0.0
         /package/treqmon 2.2.0 /registry/treqmon 2.2.0
         /registry/tcl 9.1.0 /registry/search?q=web twebserver
@@ -190,7 +190,7 @@ try {
     assert {[dict get [request $s3/ttrek-local/binary.bin] body] eq $binary}
     puts {PASS S3-backed website assets and binary object storage}
 
-    set release [lindex [glob -directory [file join $seedSource ttrek-local ttrek 2.1.0] */ttrek] 0]
+    set release [lindex [glob -directory [file join $seedSource ttrek-local ttrek 2.2.0] */ttrek] 0]
     set target [file tail [file dirname $release]]
     set download [dict get [request /dist/$target/ttrek] body]
     assert {[sha256 $download] eq [sha256 [read_file $release]]}
@@ -198,15 +198,16 @@ try {
     assert {[dict get $metadata sha256] eq [sha256 $download]}
     assert {[string first $s3/ttrek-local/ [dict get $metadata url]] == 0}
     puts {PASS signed release redirect, exact executable bytes and checksum metadata}
-    request $s3/ttrek-local/ttrek/2.1.0/$extraTarget/ttrek 200 PUT $extraBinary
+    request $s3/ttrek-local/ttrek/2.2.0/$extraTarget/ttrek 200 PUT $extraBinary
     set download [dict get [request /dist/$extraTarget/ttrek] body]
     set metadata [json [request /releases/latest/$extraTarget]]
     assert {$download eq $extraBinary && [dict get $metadata sha256] eq $extraChecksum}
-    assert {[dict get $metadata version] eq "2.1.0"}
+    assert {[dict get $metadata version] eq "2.2.0"}
     puts {PASS configured local checksum manifest takes precedence over seed and production hashes}
 
     ::test_support::stop $process
-    assert {![llength [glob -nocomplain -directory $state *]]} {temporary service directories were not cleaned}
+    # The SQS mock keeps its database in the state directory between runs.
+    assert {![llength [glob -nocomplain -directory $state -types d *]]} {temporary service directories were not cleaned}
     assert {[sha256 [read_file $archive]] eq $before} {archive changed during the test}
     foreach selected [list $port $lambdaPort $s3Port $sesPort $sqsPort] {assert {![::test_support::port_open $selected]} {service left running}}
     assert {[::test_support::running $cacheProcess] && [::test_support::port_open $cachePort]} \
