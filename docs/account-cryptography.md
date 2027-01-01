@@ -55,6 +55,14 @@ encoded as hex.
 The email therefore has **two stored representations**: an encrypted address for
 reading and sending, and a MAC-derived label for searching.
 
+## Authenticator setup
+
+The site sets `totp_algorithm=SHA256` under `[account]`. The QR code,
+manual setup instructions and sign-in checks use SHA256 with six digits
+and a 30-second period. The algorithm applies to all accounts on the site.
+Disable any existing SHA1 enrollments before switching algorithms, then
+start a fresh setup and scan the new QR code after deployment.
+
 ## Keep all three values persistent
 
 Both `*_keyset` settings contain Tink keyset JSON, including secret key material.

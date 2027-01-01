@@ -152,6 +152,17 @@ test accounts-config {site defaults enable CAPTCHA, six-character password minim
         [expr {[dict get $account secret_config] eq [dict get $again secret_config]}]
 } -result {true 6 1}
 
+test accounts-totp-policy {production, local and existing configs without an algorithm use SHA256} -body {
+    set configs [list {}]
+    foreach path {devops/config.prod.ini etc/config.ini etc/config.local.ini.example} {
+        lappend configs [::tconfig::read_config [file join $root $path]]
+    }
+    lmap config $configs {
+        dict for {key value} [dict get $account secret_config] {dict set config account $key $value}
+        dict get [::app_config::account $config $root $work] policy totp_algorithm
+    }
+} -result {SHA256 SHA256 SHA256 SHA256}
+
 test accounts-guests {Signed-out visitors see only sign-in in the account navigation} -body {
     set result {}
     foreach path {/ /docs /blog /user/register /user/login} {
@@ -728,6 +739,45 @@ test accounts-email-login {site email-code sign-in verifies an unverified accoun
     set ::accountstest::cookie $savedCookie
     set ::accountstest::csrf $savedCsrf
 } -result {200 1 200 400 200 0 302 /docs 1 1}
+
+test accounts-totp-login {setup instructions, QR code and sign-in agree on SHA256} -setup {
+    set ::accountstest::cookie {}
+    set ::accountstest::csrf {}
+    set email totp@example.com
+    ::accountstest::request GET /user/register
+    regexp {name="captcha_id" value="([^"]+)"} [dict get $::accountstest::last body] -> id
+    ::accountstest::request POST /user/register [dict create email $email password abcdef \
+        first_name Test last_name Member captcha_id $id captcha_answer $::accountstest::answer]
+    regexp {id="local-code">([0-9]+)</code>} [dict get $::accountstest::last body] -> verification
+    ::accountstest::request POST /user/verify [dict create code $verification]
+    ::accountstest::request GET /user/two-factor/setup
+} -body {
+    set result [list [::accountstest::request POST /user/two-factor/setup {operation begin password abcdef}]]
+    set html [dict get $::accountstest::last body]
+    if {![regexp {class="account-setup-key">([^<]+)</code>} $html -> secret]} {error "Missing setup key"}
+    set uri [::tmfa::keyuri $secret totp $email -issuer ttrek.sh -digits 6 -step 30 -algorithm SHA256]
+    lappend result [expr {[string first {SHA256, 6 digits, every 30 seconds} $html] >= 0}] \
+        [expr {[string first [::tqrcodegen::encode_to_svg $uri] $html] >= 0}]
+    set step [expr {[clock seconds] / 30}]
+    lappend result [::accountstest::request POST /user/two-factor/setup [dict create operation confirm \
+        code [::tmfa::get_hotp $secret $step 6 SHA256]]]
+    ::accountstest::request POST /user/logout
+    ::accountstest::request GET /user/login
+    set fields [dict create email $email password abcdef]
+    if {[regexp {name="captcha_id" value="([^"]+)"} [dict get $::accountstest::last body] -> id]} {
+        dict set fields captcha_id $id
+        dict set fields captcha_answer $::accountstest::answer
+    }
+    lappend result [::accountstest::request POST /user/login $fields] \
+        [string match {*action="/user/two-factor"*} [dict get $::accountstest::last body]]
+    # The enrollment step is already consumed. Use the next accepted step.
+    set next [::tmfa::get_hotp $secret [expr {$step + 1}] 6 SHA256]
+    lappend result [::accountstest::request POST /user/two-factor [dict create code $next]] \
+        [::accountstest::request GET /user/profile]
+} -cleanup {
+    set ::accountstest::cookie {}
+    set ::accountstest::csrf {}
+} -result {200 1 1 200 200 1 200 200}
 
 rename ::tcaptcha::image {}
 rename ::tcaptcha::site_test_image ::tcaptcha::image
