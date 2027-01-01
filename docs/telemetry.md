@@ -7,6 +7,11 @@ connection needs them: `tdbc::sqlite3` for `ENV=LOCAL`, `tdbc::postgres` for
 
 ## Storage
 
+`environments.hash` and `environment_keys.hash` store the same 32-byte machine
+identifiers as 64 lowercase hexadecimal characters. Incoming IDs are case
+insensitive. The [first upgrade](deployment.md#first-upgrade-to-the-new-key-formats)
+converts both columns during `site.setup` and preserves event references.
+
 The [Package Tracker](package-tracker.md) derives 30-day Popular counts, 7-day
 Trending comparisons and daily chart buckets from machines that downloaded recipes
 or reported install attempts, including installs performed as dependencies.
@@ -130,7 +135,7 @@ payload. Complete both updates before the next daily run: the old
 `ttrek.telemetry` / `backup-vacuum` event is no longer accepted. The schedule keeps
 its name, 05:00 timezone-aware cadence, IAM role and retry policy.
 
-The invocation uses tpersist 0.1.7 to export a consistent repeatable-read snapshot
+The invocation uses tpersist 0.1.19 to export a consistent repeatable-read snapshot
 of every application table in the PostgreSQL connection's current schema, uploads
 it, then runs `VACUUM (ANALYZE)` outside the snapshot transaction.
 Autovacuum remains enabled throughout the day. The export is compressed JSONL at
@@ -205,7 +210,13 @@ one transaction. It advances identity generators beyond imported IDs. Do not run
 package initialization first: it may seed tables such as the search snapshot.
 The restored search snapshot is included in the archive.
 
-Historical `ttrek-telemetry` version 1 backups remain supported by the same CLI.
+For a full `tpersist` archive made before the key migration, use the matching
+pre-upgrade restore tool and dependencies on an empty database. Then run the
+new site's `site.setup` on that database before serving requests. The old
+archive schemas contain indexed text and binary keys rejected by tpersist 0.1.19.
+
+Historical `ttrek-telemetry` version 1 backups remain supported by the current
+CLI. It converts the original base64 machine hashes to lowercase hex.
 Only that legacy path reads package telemetry schemas, adds defaults for older
 metadata, and rebuilds the search snapshot after restoring telemetry. It does not
 restore accounts or content because those records were absent from old archives.

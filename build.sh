@@ -10,7 +10,7 @@ BUILD_DIR="$SELF_DIR/build/build"
 TCL_VERSION=9.1.0
 CJSON_VERSION=1.7.19
 TJSON_VERSION=1.0.30
-TPERSIST_VERSION=0.1.7
+TPERSIST_VERSION=0.1.19
 DEBUG=0
 BUILD_JOBS=${TTREK_MAKE_THREADS:-4}
 
@@ -293,7 +293,10 @@ for service in core s3 sqs ses lambda kms ssm; do
 done
 
 install_tcl_package tratelimit-1.0.1 tratelimit1.0.1 https://github.com/jerily/tratelimit/archive/refs/tags/v1.0.1.tar.gz
-install_tcl_package treqmon-2.0.0 treqmon2.0.0 https://github.com/jerily/treqmon/archive/refs/tags/v2.0.0.tar.gz
+if [ ! -f "$INSTALL_DIR/lib/ttrek-web-reqmon0.4.0/pkgIndex.tcl" ]; then
+    fetch_source ttrek-web-reqmon-0.4.0 https://github.com/jerily/ttrek-web-reqmon/archive/refs/tags/v0.4.0.tar.gz
+    cmake_install ttrek-web-reqmon-0.4.0 -DBUILD_TESTING=OFF
+fi
 install_tcl_package tsession-1.0.3 tsession1.0.3 https://github.com/jerily/tsession/archive/refs/tags/v1.0.3.tar.gz
 install_tcl_package tconfig-1.0.2 tconfig1.0.2 https://github.com/jerily/tconfig/archive/refs/tags/v1.0.2.tar.gz
 

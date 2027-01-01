@@ -30,7 +30,7 @@ proc ::private_config::partition {settings} {
         dict set private account [dict get $settings account secret_config]
         dict unset settings account secret_config
     }
-    foreach path {{content_database password} {package_tracker valkey password} {tratelimit store valkeystore password} {treqmon store valkeystore password}} {
+    foreach path {{content_database password} {package_tracker valkey password} {tratelimit store valkeystore password}} {
         if {![dict exists $settings {*}$path]} {continue}
         set group [expr {[lindex $path 0] eq "content_database" ? "postgres" : "redis"}]
         set password [dict get $settings {*}$path]
@@ -41,7 +41,7 @@ proc ::private_config::partition {settings} {
     dict create config $settings secret_config $private
 }
 proc ::private_config::assert_public {settings} {
-    foreach path {{account secret_config} {account keys} {content_database password} {package_tracker valkey password} {tratelimit store valkeystore password} {treqmon store valkeystore password}} {
+    foreach path {{account secret_config} {account keys} {content_database password} {package_tracker valkey password} {tratelimit store valkeystore password}} {
         if {[dict exists $settings {*}$path]} {error "Private site values must be passed through -secret_config"}
     }
 }

@@ -113,7 +113,7 @@ use the URL directly, avoiding `GetQueueUrl` on every invocation. Set
 `email_queue_enabled=false` to return to direct SES delivery. LOCAL does not
 contact either service.
 
-After `web-user` enqueues an email, its `email_queue_callback` invokes the existing
+After `ttrek-web-user` enqueues an email, its `email_queue_callback` invokes the existing
 website Lambda asynchronously with
 `{"source":"ttrek.patch","task":"task_process_email_queue"}`. A separate
 `SiteFunctionEmailQueue` schedule runs the same task every five minutes to recover
@@ -129,7 +129,7 @@ and an accepted SES send followed by a lost response or failed delete can still
 produce a duplicate. No database locks or delivery-tracking tables are used.
 
 The email worker uses `pure-tcl-aws-sqs`, `pure-tcl-aws-ses`, and
-`pure-tcl-aws-lambda` 1.0.0 with `web-user` 0.5.3. Apply `00-deploy-iam-policy.sh`, redeploy
+`pure-tcl-aws-lambda` 1.0.0 with `ttrek-web-user`. Apply `00-deploy-iam-policy.sh`, redeploy
 `20-deploy-infra-vpc0.sh`, deploy `46-deploy-infra-sqs.sh`, and update
 `30-deploy-codebuild.sh` so CodeBuild can manage the new schedule. Then rebuild
 and deploy the SAM application. If overriding `TTREK_EMAIL_QUEUE_NAME`, update
@@ -398,9 +398,7 @@ the cache endpoint is missing. No plaintext secret is committed or printed.
 | `/ttrek_sh/prod/redis/ssl_ca_file` | String | Optional; AL2023 default `/etc/pki/tls/certs/ca-bundle.crt` |
 | `/ttrek_sh/prod/ratelimit/window_millis` | String | Optional; default `10000` |
 | `/ttrek_sh/prod/ratelimit/limit` | String | Optional; default `100` |
-| `/ttrek_sh/prod/request_monitor/history_max_events` | String | Optional; default `100000` |
 | `/ttrek_sh/prod/request_monitor/master_template` | String | Optional; default `request-monitor-master.html.jinja` from `www/` |
-| `/ttrek_sh/prod/request_monitor/store` | String | Optional; only `valkey` is supported |
 
 The Valkey user group contains only the password-authenticated `appuser`.
 Valkey requires password or IAM authentication for each user and disables the
@@ -526,7 +524,7 @@ variable when enabled. Upload and packaging helpers do not need a distribution U
 
 `devops/upload-browser-assets.tcl` reads the exact generated production config and
 uploads CSS/JS from the versioned asset tree, adjacent license notices, both
-favicon formats, and the installed `treqmon` chart script. CodeBuild runs it after
+favicon formats, and versioned package assets. CodeBuild runs it after
 artifact validation and before SAM deployment. It skips uploads when the flag is
 false and fails the build on missing assets or S3 errors. Unchanged fingerprinted
 objects are reused; fixed paths are refreshed. Removed and older versioned assets
@@ -863,19 +861,51 @@ may not recognize the action because it is absent from the published action list
 
 ## Explicit website patch tasks
 
-The existing website Lambda accepts private direct invocations with
-`{"source":"ttrek.patch","task":"task_initdb_website"}` or
-`{"source":"ttrek.patch","task":"task_sync_website"}`. The first initializes the
-installed packages' schemas; the second imports prepared wiki/blog content and
-image references and recipes from a fresh shallow clone of the public registry.
-It publishes both search indexes in the same transaction. The sync is invoked manually after deployment;
-CodeBuild never runs it.
+After deploying the reviewed package versions and uploading the current
+`ttrek/content/latest.zip`, invoke the website Lambda directly on its
+`DEFAULT` alias with `{"source":"ttrek.patch","task":"site.setup"}`.
+This is the default selection of the separate CodeBuild patch project.
+Deploying the site does not start the patch build. The HTTP API cannot run it.
 
-Forum and group schemas are included in `task_initdb_website`. After deploying
-the configuration and initializing schema, invoke
-`{"source":"ttrek.patch","task":"task_sync_access"}` to apply configured group
-memberships and permission grants. This task is also available in the CodeBuild
-patch project's `PATCH_TASK` selection. See [forum and access configuration](forum.md).
+1. Initialize the site, accounts, forum, wiki and blog schemas under the schema lock.
+2. Apply [configured groups and permissions](forum.md).
+3. Publish missing versioned package assets when CloudFront is enabled.
+4. Stage Markdown and sync referenced images from the content archive.
+5. Clone the public registry, then publish both collections, registry metadata
+   and search indexes in one transaction.
+6. Refresh Package Tracker.
+
+Each stage logs its status and duration. A failure stops setup. Earlier
+committed stages and uploaded objects remain in place. Correct the failure
+and rerun `site.setup`. For targeted changes use `task_initdb_website`,
+`task_sync_access`, `task_sync_website` or `task_refresh_package_tracker`.
+The sync task includes the registry and search snapshot.
+
+### First upgrade to the new key formats
+
+Pause writes and take a database snapshot before upgrading the Lambda. Keep the
+prior Lambda version, content archive, account keys, tenant and session settings.
+Run `site.setup` immediately after deployment, before resuming traffic or backups.
+The previous application expects binary hashes and cannot share the converted
+database with the new version.
+
+The schema stage of `site.setup` (also available as `task_initdb_website`)
+converts old indexed columns to bounded strings for `tpersist` 0.1.19.
+It copies accounts, sessions, OAuth records and forum rows into tables built
+from the installed schemas. It also keeps the retired static content and
+user migration tables exportable. The new wiki and blog import separately.
+PostgreSQL converts telemetry keys in place to preserve event references.
+SQLite rebuilds the affected tables and verifies foreign keys before commit.
+No user IDs, password hashes, MFA secrets or session IDs are reassigned.
+
+If a hash is malformed or a key exceeds its target length, the schema stage
+rolls back. Correct the affected data and rerun setup. If a later stage fails,
+the new key format is already committed and rerunning setup skips converted
+tables. To revert after that point, restore the pre-upgrade database snapshot,
+Lambda version and content archive together. Verify login, admin widgets,
+forum threads, telemetry and published URLs before resuming traffic.
+
+### Separate account maintenance
 
 After schema initialization, `{"source":"ttrek.patch","task":"task_migrate_user_ids"}`
 converts existing account identities to `user_<ksuid>` using the site's current
@@ -925,8 +955,8 @@ duration even when execution fails.
 `devops/infra/31-codebuild-patch.yml` defines the independent
 `Infra-DevOps-TTREK-Patch` CodeBuild project. It needs only Lambda invocation and
 its own log permissions; the Lambda uses its existing VPC/database access.
-This runner accepts initialization, search publication and database backup/vacuum;
-synchronization is deliberately excluded.
+Select `site.setup` for the full sequence or choose a single task from the
+project’s allowlist, including `task_sync_website`.
 The website deployment build does not invoke it. Redeploy the group policies with
 `00-deploy-iam-policy.sh` using an administrator profile to allow management of
 the new project, role and log group. Deploy the patch stack separately with its
@@ -935,7 +965,7 @@ companion script, then select the task when starting a build:
 ```sh
 bash devops/infra/31-deploy-codebuild-patch.sh
 aws codebuild start-build --project-name Infra-DevOps-TTREK-Patch \
-  --environment-variables-override name=PATCH_TASK,value=task_initdb_website,type=PLAINTEXT
+  --environment-variables-override name=PATCH_TASK,value=site.setup,type=PLAINTEXT
 # Republish directly edited/restored database metadata without importing recipes:
 aws codebuild start-build --project-name Infra-DevOps-TTREK-Patch \
   --environment-variables-override name=PATCH_TASK,value=task_publish_search,type=PLAINTEXT
@@ -946,10 +976,10 @@ aws codebuild start-build --project-name Infra-DevOps-TTREK-Patch \
 
 The script uses the standard AWS profile/region defaults above.
 `TTREK_WEBSITE_FUNCTION_NAME` overrides the target Lambda and `TTREK_PATCH_TASK`
-sets the project's default task (otherwise `task_initdb_website`). Deploying the
+sets the project's default task (otherwise `site.setup`). Deploying the
 stack does not start a build or run a task.
 
-Invoke synchronization yourself after reviewing/deploying the ZIP:
+For a targeted content and registry refresh, invoke synchronization directly.
 
 ```sh
 aws lambda invoke --function-name prod-Api-TtrekWebsite-Function \
@@ -966,9 +996,8 @@ public registry from GitHub over HTTPS at depth 1. A failed clone or invalid rec
 previous publication intact.
 
 Run initialization before the first sync on a new database. Initialization creates
-missing tables/indexes and applies additive schema upgrades; repeated runs preserve
-existing content, registry IDs, and telemetry. It does not drop or clear tables or
-import content.
+missing tables and indexes. After the one-time key migration, repeated runs
+preserve existing content, registry IDs and telemetry. Content import runs separately.
 
 The database-recipe upgrade requires both tasks once: `task_initdb_website`,
 then a manual `task_sync_website`. Initialization adds `recipe` and `patches`
@@ -1007,13 +1036,11 @@ content synchronization; pages/posts query their rows on demand. Existing conten
 stays under `ttrek.sh/content`, and there is no separate patch Lambda project.
 Local testing uses the existing `tdevops` website stack and the same invocation
 payloads against its local Lambda endpoint. With `start-local` running, invoke
-`ttrek run -script initdb-local` and `ttrek run -script sync-local` from another
-terminal. The local stack is disposable, so repeat these after restarting it.
+`ttrek run -script bootstrap-local` from another terminal after each restart.
 
-The website requires `web-static-wiki` 0.1.6 and `web-static-blog` 0.1.5.
-Both use filename-based URLs. Existing content filenames match their prior URLs
-so this upgrade preserves incoming links.
-
+`ttrek-web-wiki` 5.1.3 and `ttrek-web-blog` 4.1.4 use filename-based URLs for
+new imports. Existing blog package rows keep their published URL by source
+path.
 
 ## Request limits and monitor access
 
@@ -1025,26 +1052,14 @@ The reviewed Valkey implementation requires tratelimit 1.1.1; it performs an
 atomic check-and-record, preserves simultaneous requests, and expires idle keys.
 
 `admin_dashboard.manage` grants access to `/admin` and shows **Admin dashboard**
-on the account overview. The dashboard shows **Request Monitor** to accounts with
-`request_monitor.view` and **Manage users** to accounts with `users.manage`.
-The default `admin` group receives all three permissions.
-`/request-monitor/recent` uses the same permission and shows the latest 100
-completed requests, with time, trusted source IP, method, path, status, and user
-agent. treqmon 2.3.0 keeps this bounded log separately from chart history; details
-are collected for new requests after upgrading. After deployment, run
-`task_sync_access` to apply configured groups and grants to the account store.
+on the account overview. The dashboard links to **Request Monitor** for
+accounts with `request_monitor.view` and embeds `user/manage_accounts` for
+accounts with `users.manage`. The default admin group has all three permissions.
+`/request-monitor` and `/request-monitor/recent` display the same
+`reqmon/overview` widget. It reads a fresh Valkey history of up to 10,000
+completions and shows the latest 100 with response time averages. IP addresses,
+user agents, request parameters and bodies are excluded.
 
-Forum/editor assets and the admin stylesheet use stable paths under the configured
-CloudFront asset prefix. Deployment uploads these through
-`devops/upload-browser-assets.tcl` before SAM updates Lambda; upload failures stop
-the build. These files
-share the existing CloudFront caching behavior used for stable browser assets.
-The CodeBuild and CDN stack prefix parameters must match
-`content_images.assets_prefix`.
-
-The package changes required by this update are tratelimit 1.1.1, treqmon 2.3.0, web-user 0.5.6,
-web-forum 0.3.2, and tdevops 0.2.2. The first four recipes are in
-`ttrek-registry`; tdevops remains private in `private-ttrek-registry` and requires
-mock-proxy-app 0.1.2 or newer only with `+local`.
-The proxy release accepts the `cdn_on_prod` flag;
-the account and forum releases accept `assets_url` for their template contexts.
+The browser asset upload and `site.setup` use the same immutable package keys
+under `<assets_prefix>/v1/pkg/<package>/<version>/`. Match the CodeBuild, SAM,
+VPC endpoint and CloudFront prefix parameters to `content_images.assets_prefix`.

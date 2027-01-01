@@ -151,7 +151,6 @@
         "GetRequestMonitorRecentRoute",
         "GetSearchRoute",
         "GetUserRoute",
-        "GetUserAdminUsersRoute",
         "GetUserChangePasswordRoute",
         "GetUserCloseAccountRoute",
         "GetUserEmailLoginRoute",
@@ -199,7 +198,6 @@
         "HeadRequestMonitorRecentRoute",
         "HeadSearchRoute",
         "HeadUserRoute",
-        "HeadUserAdminUsersRoute",
         "HeadUserChangePasswordRoute",
         "HeadUserCloseAccountRoute",
         "HeadUserEmailLoginRoute",
@@ -964,27 +962,6 @@
           "Ref": "HttpApi"
         },
         "RouteKey": "GET /user",
-        "AuthorizationType": "NONE",
-        "Target": {
-          "Fn::Join": [
-            "/",
-            [
-              "integrations",
-              {
-                "Ref": "SiteIntegration"
-              }
-            ]
-          ]
-        }
-      }
-    },
-    "GetUserAdminUsersRoute": {
-      "Type": "AWS::ApiGatewayV2::Route",
-      "Properties": {
-        "ApiId": {
-          "Ref": "HttpApi"
-        },
-        "RouteKey": "GET /user/admin/users",
         "AuthorizationType": "NONE",
         "Target": {
           "Fn::Join": [
@@ -1972,27 +1949,6 @@
           "Ref": "HttpApi"
         },
         "RouteKey": "HEAD /user",
-        "AuthorizationType": "NONE",
-        "Target": {
-          "Fn::Join": [
-            "/",
-            [
-              "integrations",
-              {
-                "Ref": "SiteIntegration"
-              }
-            ]
-          ]
-        }
-      }
-    },
-    "HeadUserAdminUsersRoute": {
-      "Type": "AWS::ApiGatewayV2::Route",
-      "Properties": {
-        "ApiId": {
-          "Ref": "HttpApi"
-        },
-        "RouteKey": "HEAD /user/admin/users",
         "AuthorizationType": "NONE",
         "Target": {
           "Fn::Join": [

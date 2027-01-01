@@ -340,7 +340,7 @@ test maintenance-snapshot {Writes committed during export cannot mix dimensions 
         if {!$::wrote && [dict exists $record table]} {
             set ::wrote true
             $::concurrent allrows {INSERT INTO environments (env_id, hash, description, last_seen)
-                VALUES (999, decode(repeat('ef',32),'hex'), 'arrived during export', 1)}
+                VALUES (999, repeat('ef',32), 'arrived during export', 1)}
             $::concurrent allrows {INSERT INTO req_logo_get (env_id, timestamp) VALUES (999, 1)}
         }
         original_write_record $channel $record

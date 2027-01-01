@@ -7,6 +7,9 @@
 package require Tcl 9.1
 source [file join [file dirname [file dirname [info script]]] runtime paths.tcl]
 set siteRoot $::tdevops::runtime::root
+# tdevops bundles lib/ automatically. The component catalog lives in share/.
+file mkdir [file join $siteRoot local share]
+file copy [file join $::env(TDEVOPS_PREFIX) share ttrek-web-components] [file join $siteRoot local share]
 foreach asset {public/asset-manifest.json public/css/site.css public/js/site.js public/js/chart.umd.js} {
     if {![file isfile [file join $siteRoot $asset]]} {
         error "Missing browser asset $asset; run ttrek run -script build-assets before packaging"
@@ -14,8 +17,8 @@ foreach asset {public/asset-manifest.json public/css/site.css public/js/site.js 
 }
 package require http
 package require tgit2 0.1.0
-package require web-user 1.0.0
-package require web-forum 1.0.0
+package require ttrek-web-user 3.0.11
+package require ttrek-web-forum 2.0.2
 package require pure-tcl-aws-ses 1.0.0
 package require pure-tcl-aws-sqs 1.0.0
 package require pure-tcl-aws-lambda 1.0.0
@@ -36,7 +39,8 @@ if {$production} {
     if {[info exists ::env(CONTENT_IMAGES_BUCKET)] && $::env(CONTENT_IMAGES_BUCKET) ne [dict get $images bucket]} {
         error "Upload bucket differs from the production content_images.bucket"
     }
-    ::content_images::snapshots $siteRoot [dict replace $images cloudfront_enabled false] 0
+    set staged [file tempdir]
+    try {::content_images::stage $siteRoot $images $staged false} finally {file delete -force $staged}
 }
 file mkdir [file join $siteRoot data]
 ::site::configure [dict create rootdir $siteRoot releases $releases]
@@ -68,14 +72,16 @@ try {
     if {[info exists ::env(TTREK_PUBLIC_REGISTRY)]} {lappend registries $::env(TTREK_PUBLIC_REGISTRY)}
     ::telemetry::init_local {dialect sqlite database :memory:} $registries
     dict set ::site::settings content_connection $::telemetry::connection
+    ::content_images::stage $siteRoot {} [file join $accountProbeDirectory staged] false
     foreach {kind directory} {wiki docs blog blog} {
-        ::web::static::${kind}::initdb $::telemetry::connection
+        package require ttrek-web-$kind
+        ::ttrek::web::${kind}::initdb $::telemetry::connection
         set store [dict get [::content_images::database_stores $::telemetry::connection {}] $kind]
-        ::web::static::${kind}::sync $store [file join $siteRoot content $directory]
+        ::ttrek::web::${kind}::sync $store [file join $accountProbeDirectory staged $directory]
     }
     package require tsession-sqlite 1.0.2
-    ::web::user::initdb $::telemetry::connection {db_dialect sqlite}
-    ::web::forum::initdb $::telemetry::connection
+    ::ttrek::web::user::initdb $::telemetry::connection {db_dialect sqlite}
+    ::ttrek::web::forum::initdb $::telemetry::connection
     dict set ::site::settings account [::app_config::account {account {db_dialect sqlite origin http://localhost:8080 require_https_origin false require_email_delivery false}} $siteRoot $accountProbeDirectory]
     set separated [::private_config::partition $::site::settings]
     set ::site::settings [dict get $separated config]

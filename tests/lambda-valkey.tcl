@@ -18,11 +18,15 @@ if {[llength $argv] == 3 && [lindex $argv 0] eq "--worker"} {
     source [file join $root tcl config.tcl]
     source [file join $root tcl site.tcl]
     source [file join $root tcl lambda.tcl]
-    set ::site::settings [::app_config::lambda_middleware [::tconfig::read_config $configPath]]
+    package require tratelimit
+    set config [::tconfig::read_config $configPath]
+    set ::site::settings [::app_config::lambda_middleware $config]
     ::tratelimit::init_middleware [dict get $::site::settings tratelimit]
-    ::treqmon::init_middleware [dict get $::site::settings treqmon]
+    set parts [::private_config::partition [dict create package_tracker [::app_config::package_tracker $config]]]
+    ::package_tracker::configure [dict get $parts config package_tracker] -secret_config [dict get $parts secret_config redis]
     set ::site_lambda::router [::tpathexp::router]
-    ::treqmon::mount $::site_lambda::router
+    ::site_monitor::mount $::site_lambda::router
+    set cache [::site_monitor::binding]
     ::tratelimit::mount $::site_lambda::router
     $::site_lambda::router add GET / {apply {{request context params} {
         ::twebserver::build_response 200 text/plain ok
@@ -31,15 +35,13 @@ if {[llength $argv] == 3 && [lindex $argv 0] eq "--worker"} {
     set response [::tjson::json_to_simple [::site_lambda::handle $event {}]]
     if {$phase eq "first"} {
         assert {[dict get $response statusCode] == 200}
-        assert {[llength [::treqmon::get_history_events]] == 1}
+        assert {[llength [::ttrek::web::reqmon::logs $cache]] == 1}
     } else {
         assert {[dict get $response statusCode] == 429} {limit was not shared between processes}
-        assert {[llength [::treqmon::get_history_events]] == 2} {history was not shared between processes}
-        set recent [::treqmon::get_recent_requests]
-        assert {[llength $recent] == 2} {recent requests were not shared between processes}
-        assert {[dict get [lindex $recent 1] ip] eq "203.0.113.17"}
-        assert {[dict get [lindex $recent 1] user_agent] eq "ttrek-test/1.0"}
-        assert {[dict get [lindex $recent 0] status] == 429}
+        assert {[llength [::ttrek::web::reqmon::logs $cache]] == 2} {history was not shared between processes}
+        set recent [::ttrek::web::reqmon::logs $cache]
+        assert {[lrange [lindex $recent 0] 2 end] eq {GET / 429}}
+        assert {[lrange [lindex $recent 1] 2 end] eq {GET / 200}}
         # Changing a forwarded header cannot evade the gateway's source-IP limit.
         set event [string map {198.51.100.99 198.51.100.100} $event]
         set response [::tjson::json_to_simple [::site_lambda::handle $event {}]]
@@ -47,14 +49,14 @@ if {[llength $argv] == 3 && [lindex $argv 0] eq "--worker"} {
         set event [string map {203.0.113.17 203.0.113.18} $event]
         set response [::tjson::json_to_simple [::site_lambda::handle $event {}]]
         assert {[dict get $response statusCode] == 200}
-        assert {[llength [::treqmon::get_history_events]] == 4}
+        assert {[llength [::ttrek::web::reqmon::logs $cache]] == 4}
         for {set i 0} {$i < 105} {incr i} {
-            ::treqmon::middleware::valkeystore::register_recent_request [dict create path /retained/$i]
+            {*}$cache lpush_trim events [list 0 1 GET /retained/$i 200] 10000
         }
-        set recent [::treqmon::get_recent_requests]
+        set recent [::ttrek::web::reqmon::logs $cache]
         assert {[llength $recent] == 100}
-        assert {[dict get [lindex $recent 0] path] eq "/retained/104"}
-        assert {[dict get [lindex $recent end] path] eq "/retained/5"}
+        assert {[lindex $recent 0 3] eq "/retained/104"}
+        assert {[lindex $recent end 3] eq "/retained/5"}
     }
     exit
 }
@@ -83,7 +85,7 @@ try {
     foreach phase {first second} {
         exec [info nameofexecutable] [info script] --worker $config $phase >@stdout 2>@stderr
     }
-    puts {PASS shared production limits, chart history and bounded recent requests across two processes, TLS and trusted gateway source IP}
+    puts {PASS shared production limits, bounded request history across two processes, TLS and trusted gateway source IP}
 } finally {
     try {::test_support::stop $process} finally {file delete -force $temporary}
 }

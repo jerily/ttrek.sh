@@ -112,11 +112,11 @@ try {
         ::telemetry::sync_registry_metadata [file join $app $registryDir]
         ::telemetry::publish_search_snapshot
         foreach {kind directory} {wiki docs blog blog} {
-            package require web-static-$kind
-            ::web::static::${kind}::initdb $::telemetry::connection
-            set store [::web::static::${kind}::create -connection $::telemetry::connection -domain ttrek.sh \
+            package require ttrek-web-$kind
+            ::ttrek::web::${kind}::initdb $::telemetry::connection
+            set store [::ttrek::web::${kind}::create -connection $::telemetry::connection -domain ttrek.sh \
                 -title [expr {$kind eq "wiki" ? "Documentation" : "Blog"}]]
-            ::web::static::${kind}::sync $store [file join $app content $directory]
+            ::ttrek::web::${kind}::sync $store [file join $app content $directory]
         }
     } finally {::telemetry::close}
     write_file [file join $app users.acl] "user default off\nuser appuser on >tls-smoke-password ~* +@all\n"
@@ -161,7 +161,7 @@ try {
             assert {$found >= 0 && [dict get [lindex $matches $found] distance] == 1}
         } elseif {$query eq "no-such-recipe-xyz"} {assert {$matches eq {}}}
         if {[file isfile $cli]} {
-            set output [exec -keepnewline {*}$envCommand $cli search -registry [file join $app $registryDir] $query 2>@stderr]
+            set output [exec -keepnewline {*}$envCommand $cli search -registry $base/registry $query 2>@stderr]
             set rows {}
             foreach line [split $output \n] {
                 if {$line eq {}} {continue}

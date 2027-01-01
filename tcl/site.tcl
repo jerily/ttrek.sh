@@ -9,7 +9,7 @@ package require Tcl 9.1
 package require twebserver
 package require tjson
 package require tpathexp 1.2.0
-package require web-core 0.1.0
+package require ttrek-web-core 0.3.4
 
 namespace eval ::site {
     variable settings
@@ -46,7 +46,7 @@ proc ::site::configure {config} {
     ::private_config::assert_public $config
     if {![dict exists $config loading]} {dict set config loading lazy}
     if {[dict get $config loading] ni {lazy eager}} {error "loading must be lazy or eager"}
-    if {[info exists ::accounts::mount] && $::accounts::mount ne {}} {::web::user::release $::accounts::mount}
+    if {[info exists ::accounts::mount] && $::accounts::mount ne {}} {::ttrek::web::user::release $::accounts::mount}
     set ::accounts::mount {}; set ::accounts::store {}
     variable settings $config
     variable services {}
@@ -73,11 +73,8 @@ proc ::site::mount {router args} {
     ::package_tracker::configure $tracker -secret_config [dict get $private redis]
     # Collection surrounds authentication and rate limiting, including rejected requests.
     $router add_middleware -enter_proc ::site::middleware_enter
-    if {[dict exists $settings treqmon]} {
-        $router add_middleware -enter_proc ::treqmon::middleware::enter -leave_proc ::treqmon::middleware::leave
-    }
-    if {[dict exists $settings treqmon] && [dict exists $settings account]} {
-        $router add_middleware -enter_proc ::accounts::monitor_enter
+    if {[dict exists $settings request_monitor]} {
+        ::site_monitor::mount $router
     }
     if {[dict exists $settings tratelimit]} {
         $router add_middleware -enter_proc ::tratelimit::middleware::enter
@@ -92,14 +89,9 @@ proc ::site::mount {router args} {
         if {[dict exists $settings forum prefix]} {set prefix [dict get $settings forum prefix]}
         mount_package $router forum $prefix
     }
+    ::ttrek::web::core::install_component_routes $router
     mount_package $router wiki /docs
     mount_package $router blog /blog
-    package require treqmon::routes 1.0
-    foreach route [::treqmon::route_specs /request-monitor @mount] {
-        lassign $route methods pattern handler
-        set bindings [lsearch -all -exact $handler @mount]
-        $router add $methods $pattern [defer monitor $handler $bindings] -strict true
-    }
     foreach {method pattern handler name} [source [file join [root] tcl routes.tcl]] {
         set hooks {}
         if {[dict exists $settings tratelimit]} {
@@ -112,9 +104,19 @@ proc ::site::mount {router args} {
 # Register a package manifest while deferring its service until dispatch.
 proc ::site::mount_package {router kind prefix {settings {}} {policy {}}} {
     lassign [::views::package_info $kind] package
-    set manifest [::web::core::manifest $package]
-    set plan [::web::core::route_plan $manifest $prefix {} $settings $policy [list ::site::defer $kind]]
-    ::web::core::install $router $plan
+    set manifest [::ttrek::web::core::manifest $package]
+    # The published collections are read-only even for administrators.
+    # Leave group configuration to the private access sync.
+    set routes {}
+    foreach route [dict get $manifest routes] {
+        set id [dict get $route id]
+        if {$kind in {wiki blog} && $id ni {asset index index.slash page}} continue
+        if {$kind eq "account" && $id in {groups.update menu}} continue
+        lappend routes $route
+    }
+    dict set manifest routes $routes
+    set plan [::ttrek::web::core::route_plan $manifest $prefix {} $settings $policy [list ::site::defer $kind]]
+    ::ttrek::web::core::install $router $plan
 }
 
 # Capture the native command and its config argument positions for first use.
@@ -126,17 +128,16 @@ proc ::site::middleware_enter {context request} {
     variable middleware_ready
     variable settings
     variable private
+    dict unset request session
     if {!$middleware_ready} {
         try {
-            foreach package {tratelimit treqmon} {
-                if {[dict exists $settings $package]} {
-                    package require $package
-                    ::${package}::init_middleware [middleware_config [dict get $settings $package] [dict get $private redis]]
-                }
+            if {[dict exists $settings tratelimit]} {
+                package require tratelimit
+                ::tratelimit::init_middleware [middleware_config [dict get $settings tratelimit] [dict get $private redis]]
             }
             set middleware_ready true
         } on error {message options} {
-            foreach package {tratelimit treqmon} {catch {::${package}::middleware::valkeystore::shutdown}}
+            catch {::tratelimit::middleware::valkeystore::shutdown}
             return -options $options $message
         }
     }
@@ -145,14 +146,26 @@ proc ::site::middleware_enter {context request} {
 
 # Resolve the mount on first use, then call the native handler or middleware prefix.
 proc ::site::package_dispatch {kind handler bindings args} {
+    if {$kind in {wiki blog} && [regexp {^/(docs|blog)/_(new|edit)(/|$)} [dict get [lindex $args 0] path]]} {
+        return [::assets::unavailable]
+    }
     set asset [expr {[lindex $handler 2] eq "asset" && [lindex $handler 0] in {
-        ::web::static::wiki::dispatch ::web::static::blog::dispatch ::treqmon::http::dispatch
+        ::ttrek::web::wiki::dispatch ::ttrek::web::blog::dispatch
     }}]
     if {![llength $bindings] || $asset} {
         lassign [::views::package_info $kind] package
         package require $package
+        if {$asset && $kind in {wiki blog}} {
+            return [::ttrek::web::${kind}::dispatch {-context {} -layout-context {}} asset {*}$args]
+        }
         set config {}
     } else {set config [service $kind]}
+    # Populate the shared identity snapshot before account handlers read the
+    # profile separately. Navigation reuses it on this read-only request.
+    if {$kind eq "account" && $config ne {} && [dict getdef [lindex $args 0] method {}] eq "GET" &&
+            [::accounts::has_cookie [lindex $args 0]]} {
+        ::ttrek::web::user::current_user $config {*}[lrange $args 0 1]
+    }
     foreach index $bindings {lset handler $index $config}
     {*}$handler {*}$args
 }
@@ -200,13 +213,15 @@ proc ::site::service {kind} {
                 if {[dict exists $settings content_images]} {set images [dict get $settings content_images]}
                 set store [::content_images::database_store $kind [database] $images]
                 set prefix [dict get {wiki /docs blog /blog} $kind]
-                set value [::web::static::${kind}::prepare_mount -store $store -prefix $prefix -config [::views::mount_settings $kind]]
-            }
-            monitor {
-                package require treqmon
-                set display [dict merge [::views::mount_settings monitor] [dict create chart_script [::assets::url /js/chart.umd.js]]]
-                set value [::treqmon::prepare_mount -prefix /request-monitor -middleware false \
-                    -include_active_users [dict exists $settings account] -config $display]
+                # Content packages expose mount, but no prepare_mount. Let
+                # them validate and build a service without mutating live routes.
+                set scratch [::tpathexp::router]
+                try {
+                    set options [dict create -store $store -config [::views::mount_settings $kind] \
+                        -render-markdown [list ::content_images::render $store]]
+                    set mounted [::ttrek::web::${kind}::mount $scratch [dict create prefix $prefix options $options]]
+                    set value [dict get $mounted service]
+                } finally {$scratch destroy}
             }
             default {error "Unknown service: $kind"}
         }
@@ -218,12 +233,12 @@ proc ::site::service {kind} {
 # Eager mode preloads code and templates through the same paths. Connections
 # and account key handles still belong to the first request that needs them.
 proc ::site::prewarm {} {
-    foreach package {web-static-wiki web-static-blog treqmon tratelimit pure-tcl-aws-s3 ttrie ttrigrams topenapi} {package require $package}
+    foreach package {ttrek-web-wiki ttrek-web-blog ttrek-web-reqmon tratelimit pure-tcl-aws-s3 ttrie ttrigrams topenapi} {package require $package}
     if {[dict exists [config] account]} {
-        foreach package {web-user web-forum bcrypt tmfa tqrcodegen tcaptcha pure-tcl-oauth2-client pure-tcl-aws-ses pure-tcl-aws-sqs pure-tcl-aws-lambda} {package require $package}
+        foreach package {ttrek-web-user ttrek-web-forum bcrypt tmfa tqrcodegen tcaptcha pure-tcl-oauth2-client pure-tcl-aws-ses pure-tcl-aws-sqs pure-tcl-aws-lambda} {package require $package}
         ::app_config::load_session_backend [dict get [config] account policy]
     }
-    ::views::prewarm
+    ::ttrek::web::cdn::with_context [::assets::context] ::views::prewarm
 }
 
 # Package-owned routes have no site route hook. Resolve the actual handler so
@@ -236,10 +251,10 @@ proc ::site::sensitive_enter {router context request} {
     if {[lindex $command 0] eq "::site::package_dispatch"} {set command [lindex $command 2]}
     set handler [lindex $command 0]
     set action [namespace tail $handler]
-    if {[string match ::web::user::* $handler]} {
+    if {[string match ::ttrek::web::user::* $handler]} {
         return [::tratelimit::middleware::enter_route account_$action $context $request]
     }
-    if {[string match ::web::forum::* $handler] && ($method eq "POST" || $action in {new moderate})} {
+    if {[string match ::ttrek::web::forum::* $handler] && ($method eq "POST" || $action in {new moderate})} {
         return [::tratelimit::middleware::enter_route forum_$action $context $request]
     }
     return $request
@@ -276,9 +291,11 @@ proc ::site::invoke {handler name request context params} {
 proc ::site::dispatch {router request {context {}}} {
     set profiling [::site_profile::begin $context]
     set code [catch {
-        package require web-user::request 1.0
+        package require ttrek-web-user::request 1.0
         set method [expr {[dict exists $request method] ? [dict get $request method] : [dict get $request httpMethod]}]
-        ::web::user::with_request $method [list dispatch_request $router $request $context]
+        ::ttrek::web::cdn::with_context [::assets::context] {
+            ::ttrek::web::user::with_request $method [list dispatch_request $router $request $context]
+        }
     } result options]
     if {$profiling} {::site_profile::finish $code}
     return -options $options $result

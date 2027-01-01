@@ -8,4 +8,6 @@
 set root [file dirname [file dirname [file normalize [info script]]]]
 source [file join $root tcl config.tcl]
 set ::env(ENV) LOCAL
-::app_config::monitor_store [::app_config::lambda_config $root]
+set config [::app_config::lambda_config $root]
+::app_config::request_monitor $config
+::app_config::valkey $config

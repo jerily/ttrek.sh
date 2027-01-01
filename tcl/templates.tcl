@@ -13,14 +13,14 @@ proc ::views::init {directory {validate true}} {
     set environments {}
     ::assets::load [file dirname $directory]
     set fields {}
-    foreach path [concat [dict keys $::assets::manifest] {/favicon.ico /assets/favicon.svg /request-monitor/_assets/charts.js}] {
+    foreach path [concat [dict keys $::assets::manifest] {/favicon.ico /assets/favicon.svg}] {
         dict set fields $path [list S [::assets::url $path]]
     }
     variable asset_urls [::tjson::typed_to_json [list M $fields]]
     if {$validate} {
         package require jinja2 0.2.0
         foreach path [glob -directory $directory *.html.jinja] {load [file tail $path]}
-        dict for {name text} $templates {::jinja2::validate $text -templates $templates -path $name}
+        dict for {name text} $templates {::jinja2::validate $text -templates [dict merge [::ttrek::web::core::widget_templates] $templates] -path $name}
     }
 }
 
@@ -54,36 +54,38 @@ proc ::views::load {name} {
 # Return the Tcl package and site layout for a composition.
 proc ::views::package_info {kind} {
     switch -- $kind {
-        account {return {web-user account-master.html.jinja}}
-        forum {return {web-forum forum-master.html.jinja}}
-        wiki {return {web-static-wiki docs-master.html.jinja}}
-        blog {return {web-static-blog blog-master.html.jinja}}
-        monitor {
-            set master request-monitor-master.html.jinja
-            if {[dict exists [::site::config] request_monitor master_template]} {
-                set master [dict get [::site::config] request_monitor master_template]
-            }
-            return [list treqmon $master]
-        }
+        account {return {ttrek-web-user account-master.html.jinja}}
+        forum {return {ttrek-web-forum forum-master.html.jinja}}
+        wiki {return {ttrek-web-wiki docs-master.html.jinja}}
+        blog {return {ttrek-web-blog blog-master.html.jinja}}
         default {error "Unknown template composition: $kind"}
     }
 }
 
-# Locate installed templates without initializing the package's service.
-proc ::views::package_templates {package} {
-    if {$package eq "treqmon"} {
-        package require treqmon::routes 1.0
-        return $::treqmon::template_directory
-    }
-    file join [::web::core::directory $package] assets
+# Compose each package through its own template API. Blog and Wiki own
+# their rendering, while User and Forum support a cached host renderer.
+proc ::views::composition {kind} {
+    lassign [package_info $kind] package master
+    set templates [dict create master.html.jinja [load master.html.jinja]]
+    dict create master_template [load $master] templates $templates
 }
 
-# Read the host layout or package template for a named composition.
-proc ::views::package_load {kind name} {
+proc ::views::package_templates {kind {validate false}} {
     lassign [package_info $kind] package master
-    if {$name eq "page.html.jinja"} {return [load $master]}
-    if {$name eq "master.html.jinja"} {return [load $name]}
-    read_template [package_templates $package] $name
+    package require $package
+    set settings [composition $kind]
+    switch -- $kind {
+        wiki - blog {
+            set available [::ttrek::web::${kind}::page_templates [dict create -config $settings]]
+            if {$validate} {
+                dict for {name text} $available {::jinja2::validate $text -templates $available -path $name}
+            }
+            return $available
+        }
+        account {set provider ::ttrek::web::user::prepare_templates}
+        forum {set provider ::ttrek::web::forum::prepare_templates}
+    }
+    $provider [dict merge $settings [dict create validate_templates $validate]]
 }
 
 proc ::views::environment {kind {overrides {}}} {
@@ -91,8 +93,12 @@ proc ::views::environment {kind {overrides {}}} {
     set key [list $kind $overrides]
     if {![dict exists $environments $key]} {
         package require jinja2 0.2.0
-        if {$kind eq "site"} {set loader ::views::load} else {set loader [list ::views::package_load $kind]}
-        dict set environments $key [::jinja2::environment -loader $loader -templates $overrides]
+        if {$kind eq "site"} {
+            set env [::jinja2::environment -loader ::views::load -templates $overrides]
+        } else {
+            set env [::jinja2::environment -templates [dict merge [package_templates $kind] $overrides]]
+        }
+        dict set environments $key $env
     }
     dict get $environments $key
 }
@@ -106,6 +112,9 @@ proc ::views::render_package {kind name json {overrides {}}} {
 }
 
 proc ::views::mount_settings {kind} {
+    if {$kind in {wiki blog}} {
+        return [dict merge [composition $kind] [dict create ${kind}_allow_create false ${kind}_show_revisions false]]
+    }
     dict create validate_templates false template_renderer [list ::views::render_package $kind]
 }
 
@@ -125,33 +134,38 @@ proc ::views::prewarm {} {
     variable template_directory
     set env [environment site]
     foreach name [names $template_directory] {$env load $name}
-    set kinds {wiki blog monitor}
+    set kinds {wiki blog}
     if {[dict exists [::site::config] account]} {lappend kinds account forum}
     foreach kind $kinds {
-        lassign [package_info $kind] package
-        set env [environment $kind]
-        foreach name [names [package_templates $package]] {$env load $name}
-        $env load master.html.jinja
+        if {$kind in {wiki blog}} {
+            package_templates $kind
+        } else {
+            set env [environment $kind]
+            foreach name [dict keys [package_templates $kind]] {$env load $name}
+        }
     }
 }
 
-# Packaging always checks all site templates and all package/layout compositions.
+# Check the host and every package composition without connecting to SQL.
 proc ::views::validate_all {{monitorMaster request-monitor-master.html.jinja}} {
     variable templates
     variable template_directory
     package require jinja2 0.2.0
     foreach name [names $template_directory] {load $name}
-    dict for {name text} $templates {::jinja2::validate $text -templates $templates -path $name}
-    foreach package {web-user web-forum web-static-wiki web-static-blog treqmon} {package require $package}
-    foreach {provider master} [list \
-        ::web::user::prepare_templates account-master.html.jinja \
-        ::web::forum::prepare_templates forum-master.html.jinja \
-        ::web::static::wiki::prepare_templates docs-master.html.jinja \
-        ::web::static::blog::prepare_templates blog-master.html.jinja \
-        ::treqmon::view::prepare_templates $monitorMaster] {
-        $provider [dict create validate_templates true master_template [dict get $templates $master] \
-            templates [dict create master.html.jinja [dict get $templates master.html.jinja]]]
-    }
+    set available [dict merge [::ttrek::web::core::widget_templates] $templates]
+    dict for {name text} $templates {::jinja2::validate $text -templates $available -path $name}
+    foreach kind {account forum wiki blog} {package_templates $kind true}
+    ::jinja2::validate [load $monitorMaster] -templates $available -path $monitorMaster
+    package require ttrek-web-reqmon
+    package require ttrek-web-widgets
+    set registry [::ttrek::web::widgets::Registry new]
+    try {
+        foreach {package name} {ttrek-web-user user/manage_accounts ttrek-web-reqmon reqmon/overview} {
+            $registry register $package {}
+            $registry collect $name
+        }
+    } finally {$registry destroy}
+    return
 }
 
 # Content packages render their own JSON contexts. Fill the host layout's

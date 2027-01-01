@@ -16,13 +16,12 @@ set test_releases [::app_config::releases {}]
 # Stub external services, but exercise the real handlers, serializer and renderer.
 package require twebserver
 package provide tratelimit 1.1.1
-package require treqmon 2.2.0
 namespace eval ::twebserver {
     # Provide the get rootdir test fixture.
     proc get_rootdir {} {return $::test_root}
     # Provide the get config dict test fixture.
     proc get_config_dict {} {
-        return [dict create tratelimit {} treqmon {} releases $::test_releases]
+        return [dict create tratelimit {} releases $::test_releases]
     }
     # Provide the create router test fixture.
     proc create_router {args} {uplevel 1 {set router test_router}}
@@ -53,7 +52,6 @@ namespace eval ::twebserver {
     }
 }
 namespace eval ::tratelimit {proc init_middleware {config} {}}
-namespace eval ::treqmon {proc init_middleware {config} {}}
 source [file join $root tcl site.tcl]
 foreach package {pure-tcl-aws-s3 ttrie ttrigrams} {package require $package}
 # Provide the config test fixture.

@@ -28,8 +28,10 @@ With the services running, use another terminal to initialize and publish the lo
 ttrek run -script bootstrap-local
 ```
 
-Bootstrap initializes the schema, publishes the packaged content and current public registry,
-then refreshes Package Tracker, stopping if any step fails.
+Bootstrap invokes the private `site.setup` task. It initializes schemas, applies
+access rules, checks asset delivery, publishes content and registry search,
+and refreshes Package Tracker. See [deployment](docs/deployment.md#explicit-website-patch-tasks)
+for production setup and how to retry a failed step.
 Startup only opens database connections. Repeat bootstrap after starting a new
 disposable local stack; use `sync-local` to publish the packaged content and current public registry.
 

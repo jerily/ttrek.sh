@@ -46,6 +46,22 @@ class FinalizeTests(unittest.TestCase):
                 for name in ("bootstrap", "local/bin/tclsh"):
                     self.assertEqual(stat.S_IMODE(archive.getinfo(name).external_attr >> 16), 0o755)
 
+    def test_removes_transitive_sqlite_drivers_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "site.zip"
+            self.archive(path)
+            drivers = {"local/bin/sqlite3", "local/lib64/libsqlite3.so",
+                       "local/lib/sqlite3.53.4/pkgIndex.tcl", "local/lib/tcl9/9.1/tdbc/sqlite3-1.1.15.tm",
+                       "local/lib/tpersist-sqlite0.1.9/sqlite.tcl", "local/lib/tdbcsqlite3/pkgIndex.tcl"}
+            keep = {"local/lib/tdbcpostgres1.1.15/pkgIndex.tcl", "local/lib/tpersist0.1.19/library/sqlite.tcl"}
+            with zipfile.ZipFile(path, "a") as archive:
+                for name in drivers | keep:
+                    archive.writestr(name, b"driver")
+            MODULE.finalize(path)
+            with zipfile.ZipFile(path) as archive:
+                self.assertTrue(drivers.isdisjoint(archive.namelist()))
+                self.assertTrue(keep.issubset(archive.namelist()))
+
     def test_missing_bootstrap_leaves_archive_untouched(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "site.zip"

@@ -168,27 +168,13 @@ proc ::app_config::lambda_config {root} {
     return {}
 }
 
-# Merge the request-monitor display settings.
+# The widget keeps 10,000 compact events. Retired chart settings in
+# existing local INI files must never enable request or response capture.
 proc ::app_config::request_monitor {config} {
-    set settings [dict create master_template request-monitor-master.html.jinja]
-    if {[dict exists $config request_monitor]} {
-        set settings [dict merge $settings [dict get $config request_monitor]]
-    }
-    return $settings
-}
-
-# Validate and build the request-monitor storage configuration.
-proc ::app_config::monitor_store {config} {
-    set settings [dict merge {history_max_events 100000 store valkey} [request_monitor $config]]
-    set history [dict get $settings history_max_events]
-    if {![string is integer -strict $history] || $history < 1} {
-        error "request_monitor.history_max_events must be a positive integer"
-    }
-    if {[dict get $settings store] ne "valkey"} {
+    if {[dict getdef $config request_monitor store valkey] ne "valkey"} {
         error "request_monitor.store must be valkey"
     }
-    return [dict create valkeystore [dict merge [valkey $config] \
-        [dict create history_max_events $history]]]
+    dict create master_template [dict getdef $config request_monitor master_template request-monitor-master.html.jinja]
 }
 
 # Read route policy as data and reject invalid windows before serving traffic.
@@ -240,7 +226,6 @@ proc ::app_config::rate_limits {config store} {
 proc ::app_config::lambda_middleware {config} {
     # Validate limits before opening or validating backing services.
     rate_limits $config {}
-    set monitorStore [monitor_store $config]
     if {[mode] eq "LOCAL"} {
         set rateStore {localstore {}}
     } else {
@@ -248,7 +233,7 @@ proc ::app_config::lambda_middleware {config} {
     }
     return [dict create \
         tratelimit [rate_limits $config $rateStore] \
-        treqmon [dict create store $monitorStore]]
+        request_monitor [request_monitor $config]]
 }
 
 # Validate distribution settings and artifact checksums.
@@ -407,20 +392,32 @@ proc ::app_config::load_session_backend {policy} {
 
 # Separate account policy, delivery and persistent worker keys from site settings.
 proc ::app_config::account {config root {localDirectory {}}} {
-    package require web-user::config 1.0
+    package require ttrek-web-user::config 2.3
     if {![llength [info commands ::accounts::local_keys]]} {source [file join $root tcl accounts.tcl]}
     set input {}
     if {[dict exists $config account]} {set input [dict get $config account]}
-    set policy [dict create tenant ttrek.sh collect_names true password_min_length 6 registration_captcha true \
-        email_verification_required true verification_emails_enabled true captcha_length 6 \
+    set policy [dict create db_dialect [expr {[mode] eq "LOCAL" ? "sqlite" : "postgres"}] \
+        tenant ttrek.sh collect_names true password_min_length 6 registration_captcha true \
+        verification_emails_enabled true captcha_length 6 \
         captcha_letters true login_captcha_after 3 login_captcha_window 900 cleanup_grace_period 3600]
     set display [dict create prefix /user title {Your account} issuer ttrek.sh origin {} \
-        email_enabled true email_login_enabled true login_after_email_verification true email_from noreply@ttrek.sh email_region eu-central-1 \
-        email_queue_enabled false email_queue_url {} google_enabled false google_client_id {} google_redirect_uri {}]
+        email_enabled true enabled_flows password-login,email-login default_flow password-login login_after_email_verification true email_from noreply@ttrek.sh email_region eu-central-1 \
+        email_queue_enabled false email_queue_url {} google_client_id {} google_redirect_uri {}]
     set policyKeys {db_dialect secure_cookies require_https_origin allow_oauth_http allow_loopback_origin show_verification_codes require_email_delivery aws_email_enabled tenant collect_names collect_display_name collect_username registration_captcha captcha_length captcha_letters captcha_ttl \
-        email_verification_required verification_emails_enabled login_captcha_after login_captcha_window \
+        verification_emails_enabled login_captcha_after login_captcha_window \
         bcrypt_cost password_min_length session_ttl persistent_session_ttl code_ttl challenge_ttl cleanup_grace_period throttle_window \
         browse_limit post_limit account_limit challenge_limit resend_cooldown totp_digits totp_period totp_algorithm totp_window form_max_bytes}
+    # Continue reading existing private LOCAL overrides during the transition.
+    foreach {key flow} {google_enabled google email_login_enabled email-login} {
+        if {![dict exists $input $key]} continue
+        set flows [split [dict getdef $input enabled_flows [dict get $display enabled_flows]] ,]
+        set flows [lsearch -all -inline -not -exact $flows $flow]
+        if {[dict get $input $key]} {lappend flows $flow}
+        dict set input enabled_flows [join $flows ,]
+        dict unset input $key
+    }
+    if {![dict getdef $input email_verification_required true]} {error "Password registration requires email verification"}
+    dict unset input email_verification_required
     set keys {}
     set secrets {google_client_secret {}}
     dict for {name value} $input {
@@ -447,7 +444,8 @@ proc ::app_config::account {config root {localDirectory {}}} {
     set permissions {admin {admin_dashboard.manage, forum.moderate, wiki.edit, blog.edit, users.manage, request_monitor.view} moderator forum.moderate}
     if {[dict exists $config groups]} {set groups [dict merge $groups [dict get $config groups]]}
     if {[dict exists $config permissions]} {set permissions [dict merge $permissions [dict get $config permissions]]}
-    ::web::user::access_config $groups $permissions
+    set display [dict merge $display [::ttrek::web::user::flow_settings $display]]
+    ::ttrek::web::user::access_config $groups $permissions
     dict create policy $policy display $display secret_config [dict merge $keys $secrets] access [dict create groups $groups permissions $permissions]
 }
 

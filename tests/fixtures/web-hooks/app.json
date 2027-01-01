@@ -1,11 +1,11 @@
 {
-  "format": "ttrek-web-api/1",
+  "format": "ttrek-web-app/1",
   "package": "web-hooks",
   "summary": "Exercise lazy middleware and handler arguments.",
   "mount": {
     "command": "::hooktest::mount",
     "prefix": {"option": "-prefix", "default": "/sample", "allowRoot": false},
-    "docs": "api.json"
+    "docs": "app.json"
   },
   "inputs": {},
   "router": {"engine": "tpathexp", "strict": true},

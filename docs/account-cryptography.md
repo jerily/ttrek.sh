@@ -4,7 +4,7 @@
 
 The three crypto settings under `[account]` in [etc/config.ini](../etc/config.ini)
 work together like **a locked box, a secret stamp, and a site-specific ingredient**.
-The site passes them to `web-user`, which manages accounts and sessions.
+The site passes them to `ttrek-web-user`, which manages accounts and sessions.
 
 ## `aead_keyset`: the key to a locked box
 

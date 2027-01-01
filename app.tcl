@@ -22,8 +22,6 @@ set releases_config [::app_config::releases $config]
 
 set tratelimit_config [::app_config::rate_limits $config [dict create valkeystore $valkey_config]]
 
-set treqmon_config [dict create store [::app_config::monitor_store $config]]
-
 # Compression is shared with Lambda in ::responses::prepare.
 set config_dict [dict create \
     rootdir [file dirname [info script]] \
@@ -34,8 +32,7 @@ set config_dict [dict create \
     gzip off \
     conn_timeout_millis 10000 \
     telemetry_best_effort true \
-    tratelimit $tratelimit_config \
-    treqmon $treqmon_config]
+    tratelimit $tratelimit_config]
 
 dict set config_dict account [::app_config::account $config [file normalize $dir]]
 dict set config_dict forum [::app_config::forum $config]

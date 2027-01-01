@@ -63,14 +63,12 @@ proc ::browser_fixture::cleanup {} {
 
 test browser-assets-upload {only browser files reach the configured prefix with exact bytes and MIME types} -setup browser_fixture::setup -body {
     set count [::browser_assets::upload $browser_fixture::root $browser_fixture::settings]
-    list $count [lsort [dict keys $browser_fixture::objects]] \
+    list $count [lsort [lsearch -all -inline -not -glob [dict keys $browser_fixture::objects] cdn/v1/pkg/*]] \
         [binary encode hex [lindex [dict get $browser_fixture::objects cdn/favicon.ico] 0]] \
         [lindex [dict get $browser_fixture::objects cdn/assets/favicon.svg] 1] \
         [lindex [dict get $browser_fixture::objects cdn/assets/versioned/css/site.0123456789abcdef.css] 1] \
-        [lindex [dict get $browser_fixture::objects cdn/request-monitor/_assets/charts.js] 1] \
-        [expr {[lindex [dict get $browser_fixture::objects cdn/request-monitor/_assets/charts.js] 0] eq \
-            [::assets::read_bytes [file join $::treqmon::view::asset_dir charts.js]]}]
-} -cleanup browser_fixture::cleanup -result {11 {cdn/assets/favicon.svg cdn/assets/versioned/css/site.0123456789abcdef.css cdn/assets/versioned/js/chart.LICENSE.txt cdn/assets/versioned/js/site.0000000000000000.js cdn/assets/versioned/js/site.fedcba9876543210.js cdn/favicon.ico cdn/forum/_assets/editor.css cdn/forum/_assets/forum.css cdn/forum/_assets/markdown-editor.bundle.js cdn/request-monitor/_assets/charts.js cdn/user/_assets/admin.css} 00000100ff80 image/svg+xml text/css application/javascript 1}
+        [lindex [dict get $browser_fixture::objects cdn/assets/versioned/js/site.fedcba9876543210.js] 1]
+} -cleanup browser_fixture::cleanup -result {20 {cdn/assets/favicon.svg cdn/assets/versioned/css/site.0123456789abcdef.css cdn/assets/versioned/js/chart.LICENSE.txt cdn/assets/versioned/js/site.0000000000000000.js cdn/assets/versioned/js/site.fedcba9876543210.js cdn/favicon.ico} 00000100ff80 image/svg+xml text/css application/javascript}
 
 test browser-assets-accounts {account styles are uploaded with exact bytes at their immutable CDN URL} -setup browser_fixture::setup -body {
     set path /assets/versioned/css/accounts.0123456789abcdef.css
@@ -97,8 +95,11 @@ test browser-assets-packages {Package assets are published at the same stable UR
     set checks {}
     dict for {path asset} [::assets::package_files] {
         set key cdn$path
+        if {[dict exists $asset component]} {
+            set bytes [dict get [::ttrek::web::components::asset [dict get $asset component]] body]
+        } else {set bytes [::assets::read_bytes [dict get $asset filename]]}
         lappend checks [expr {[::assets::base_url $path] eq "https://cdn.example/$key"}] \
-            [expr {[lindex [dict get $browser_fixture::objects $key] 0] eq [::assets::read_bytes [dict get $asset filename]]}] \
+            [expr {[lindex [dict get $browser_fixture::objects $key] 0] eq $bytes}] \
             [expr {[lindex [dict get $browser_fixture::objects $key] 1] eq [dict get $asset type]}]
     }
     list [dict size [::assets::package_files]] [lsort -unique $checks]
@@ -106,7 +107,7 @@ test browser-assets-packages {Package assets are published at the same stable UR
     unset ::env(CONTENT_IMAGES_CLOUDFRONT_URL)
     ::assets::configure {}
     browser_fixture::cleanup
-} -result {4 1}
+} -result {14 1}
 
 test browser-assets-repeat {immutable files are reused while stable paths refresh and old builds survive} -setup browser_fixture::setup -body {
     ::browser_assets::upload $browser_fixture::root $browser_fixture::settings
@@ -116,7 +117,7 @@ test browser-assets-repeat {immutable files are reused while stable paths refres
         [llength [lsearch -all -index 0 $browser_fixture::calls put]] \
         [lindex [dict get $browser_fixture::objects cdn/favicon.ico] 0] \
         [dict exists $browser_fixture::objects cdn/assets/versioned/js/site.0000000000000000.js]
-} -cleanup browser_fixture::cleanup -result {8 8 changed 1}
+} -cleanup browser_fixture::cleanup -result {3 3 changed 1}
 
 test browser-assets-prefix {a configured nested prefix controls every upload} -setup browser_fixture::setup -body {
     ::browser_assets::upload $browser_fixture::root [dict replace $browser_fixture::settings assets_prefix custom/cdn]

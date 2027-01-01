@@ -1,6 +1,6 @@
 # Google Login for local development and production
 
-The account UI uses `web-user` 0.7.0 and `pure-tcl-oauth2-client`. Install the new
+The account UI uses `ttrek-web-user` 3.0.11 and `pure-tcl-oauth2-client`. Install the new
 core/client packages and updated native dependencies (`tjson` 1.0.30,
 `tink-tcl` 20240704.0.3, `thashlib` 0.1.1) before starting the site. Run the normal
 account schema initialization once to add identity and transaction tables.
@@ -12,7 +12,8 @@ placeholders:
 
 ```ini
 [account]
-google_enabled = true
+enabled_flows = password-login,email-login,google
+default_flow = password-login
 google_client_id = fake-local-client.apps.googleusercontent.com
 google_client_secret = fake-local-secret-configure-before-use
 google_redirect_uri = http://localhost:8080/user/google/callback
@@ -82,7 +83,6 @@ server. Neither `::site::config` nor `twebserver::get_config_dict` contains thes
 secrets. There is no public-password fallback. Direct connection and maintenance
 helpers likewise receive `-secret_config {password ...}`.
 
-The site calls `web-user::mount -connection ... -policy ... -config ...
--secret_config ...`. Mount registers the private account keysets and releases
-its handles through `::web::user::release`. Account policies and display
+The host prepares accounts lazily with `::ttrek::web::user::prepare_mount`
+and releases the mount through `::ttrek::web::user::release`. Account policies and display
 properties contain no keysets, salt or Google client secret.

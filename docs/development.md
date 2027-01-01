@@ -17,8 +17,8 @@
   services on the first request (including private Lambda tasks), then reuse
   them. Failed initialization closes partial resources and can retry. Schema
   initialization and content synchronization remain explicit maintenance tasks.
-- Documentation and blog content use `web-static-wiki` at `/docs` and
-  `web-static-blog` at `/blog`, mounted on the host's `tpathexp` router.
+- Documentation and blog content use `ttrek-web-wiki` at `/docs` and
+  `ttrek-web-blog` at `/blog`, mounted on the host's `tpathexp` router.
   Both LOCAL and PROD query content rows through `tpersist`; explicit patch tasks
   prepare the database content. The host supplies trusted layouts. Repackage and
   restart local workers after source edits, then run `initdb-local` and `sync-local`.
@@ -77,10 +77,8 @@ look like `/assets/versioned/css/site.0123456789abcdef.css`. The first 16 hex
 characters identify the content. Fixed URLs remain available for existing clients.
 
 Templates reference `asset_urls['/css/site.css']`. The homepage and package pages
-load one stylesheet and one script; documentation/blog omit the unused script,
-and the monitor retains its dedicated chart scripts. The root layouts bind the
-manifest at startup, so inherited blocks work in host, wiki, blog and monitor
-renderers. The monitor also receives its versioned Chart.js URL. Startup validates
+use the generated bundles. The shared layout resolves the manifest at startup.
+Package layouts also load the browser assets declared by their packages. Startup validates
 the manifest entries without reading or hashing the referenced asset files.
 Generated files are ignored by Git and included in the Lambda archive and S3 seed.
 
@@ -159,31 +157,18 @@ this typed JSON contract.
 
 ## Request monitoring and shared layout
 
-During mounting, `treqmon::mount` installs monitoring on the tpathexp 1.2.0
-router before `tratelimit::mount` installs global limits. Each custom route in
-`tcl/routes.tcl` gets a named `tratelimit::middleware::enter_route` hook. Configure
-`route_limits` using those names, such as `get_search`, to limit individual
-routes. Global limits run once per request; monitoring also records HTTP 429
-responses. The dispatcher only adapts requests and prepares responses.
+The site mounts `ttrek-web-reqmon` before authentication and rate limiting on
+the shared router. Both server modes use the private Valkey connection with the
+`0:m:` key prefix. The monitor retains up to 10,000 completed requests and
+records timestamp, duration, method, route pattern and response status.
+Parameter and body capture are disabled. History starts fresh on upgrade.
 
-The request-monitor page is mounted by treqmon 2.2.0 on the site's `tpathexp`
-router, with the website's layout and local Chart.js asset. There is no site-local
-monitor handler, rendering module or monitoring middleware. Set `master_template` in the
-INI's `[request_monitor]` section to a trusted filename in `www/`; the default is
-`request-monitor-master.html.jinja`. Both the direct server and Lambda pass this
-setting to the package's `-config master_template`, along with the shared named
-templates, just like the wiki/blog mounts. The selected master supplies a `body`
-block and is resolved and validated at startup.
-The default bridge inherits the shared site master and loads the monitor's scoped
-CSS and the package's `/request-monitor/_assets/charts.js`. Missing templates fail startup.
-Chart colors come from the site's `--treqmon-chart-color` and `--treqmon-chart-fill`.
-
-Request monitoring uses Valkey in both LOCAL and PROD modes. The optional
-`[request_monitor] store` setting accepts only `valkey`; `history_max_events` bounds retained history.
-Both direct HTTP and Lambda use the package's middleware and store implementations.
-The Valkey store receives `[redis]` connection, ACL and TLS settings and shares
-history across workers and processes. A `[redis]` section is required; local
-launchers fail if it is missing and never manage the Valkey service.
+The `reqmon/overview` widget renders minute and hour averages and the 100 most
+recent completions at `/request-monitor` and `/request-monitor/recent`. Both
+routes require `request_monitor.view`. The host renders the trusted widget
+fragment in `[request_monitor] master_template`. The default template is
+`www/request-monitor-master.html.jinja`. Administrators use the same widget
+registry for `user/manage_accounts` on `/admin`, gated by `users.manage`.
 
 The shared footer links to the CLI source and public registry. Administrators
 can open Request Monitor from **Account → Admin dashboard**.
@@ -195,9 +180,9 @@ and [security](security.md) for trust boundaries and current limitations.
 
 ## Content images
 
-The static packages accept a private S3 bucket and an image directory from the
-host. Use web-static-blog 0.1.4+ and web-static-wiki 0.1.5+ for path-based image keys
-and optional CloudFront delivery. Configure `devops/config.prod.ini` for the production build,
+The host stages Markdown for the read-only wiki and blog, validates image
+references in rendered HTML, and publishes referenced images to S3.
+Configure `devops/config.prod.ini` for the production build,
 `etc/config.local.ini` for local development, or `etc/config.ini` for direct PROD:
 
 ```ini
@@ -213,8 +198,7 @@ cloudfront_enabled=false
 ```
 
 `docs_directory` and `blog_directory` are relative to the site root (or absolute
-trusted directories for direct-server use). Production Lambda images must be
-bundled under `content/`.
+trusted directories for direct-server use). Production reads images from the content archive.
 With the configuration above, put images under `content/docs/images/` and use
 `![Architecture](images/architecture.svg)` in Markdown files directly under
 `content/docs/`. These paths work in local Markdown previews as well as on the
@@ -222,9 +206,7 @@ website. Blog images belong in `content/blog/images/`; blog Markdown also uses
 `images/...`, resolved against `blog_directory`, never against the docs directory.
 S3 keys are `<prefix>/docs/images/...` and `<prefix>/blog/images/...`, keeping the
 collections separate even when image filenames are identical.
-The docs mount uses `-exclude_from_navigation {images}` (web-static-wiki 0.1.2+)
-to keep the screenshot folders out of directory listings while retaining image
-discovery and rendering.
+Staging skips image directories so they stay out of navigation.
 Image paths on the website always start at the configured directory, including
 for Markdown in nested folders; they are not resolved from each document's
 location. `..`, absolute/external image URLs, backslashes, encoded traversal and
@@ -232,11 +214,10 @@ symlinks are rejected. The directory must exist.
 
 An empty bucket disables image hosting locally; production packaging and uploads
 require a bucket. Each worker shares one `awss3` client between the packages.
-Both modes query stored content when requested and generate URLs using the stored image
-paths. LOCAL uses SQLite and PROD uses PostgreSQL. It does not scan directories, render Markdown, or hash images at startup.
-`task_sync_website` uses each package's `sync` proc locally. Production downloads the current
-content ZIP from S3 and syncs the images before importing the records.
-The SDK requires `pure-tcl-aws-s3` 1.0.0+; maintenance image hashes use `::twebserver::sha256`.
+The host renders stored Markdown and resolves image URLs at request time.
+LOCAL uses SQLite and PROD uses PostgreSQL. `site.setup` and `task_sync_website`
+use packaged sources locally and the current S3 ZIP in production. They
+validate both collections before uploading changed images.
 
 The local Lambda stack overrides the bucket to `ttrek-local` and uses its loopback
 S3 mock, with dummy credentials. Direct LOCAL runs may set `endpoint` to a loopback
@@ -258,6 +239,6 @@ their current local URLs. LOCAL always uses the existing local asset delivery.
 `/assets/versioned/css/site.<fingerprint>.css` becomes
 `https://<distribution>.cloudfront.net/cdn/assets/versioned/css/site.<fingerprint>.css`.
 The favicon formats use `cdn/favicon.ico` and `cdn/assets/favicon.svg`.
-The monitor's package-owned script uses `cdn/request-monitor/_assets/charts.js`;
-the host layout and response CSP handle the switch without modifying `treqmon`.
+The host uses `ttrek-web-cdn` to resolve package assets under
+`cdn/v1/pkg/<package>/<version>/`. Existing versioned objects are reused.
 See [deployment](deployment.md#content-image-cdn) for the stack and cache settings.

@@ -6,7 +6,7 @@ source [file join [file dirname [info script]] private-config.tcl]
 #
 
 # Drivers are loaded by tpersist only when the selected backend connects.
-package require tpersist 0.1.4
+package require tpersist 0.1.19
 source [file join [file dirname [info script]] registry-metadata.tcl]
 
 namespace eval ::telemetry {
@@ -88,7 +88,7 @@ proc ::telemetry::transaction {script {schema false}} {
         } on error {message opts} {
             set state [lindex [dict get $opts -errorcode] 2]
             set retry [expr {($dialect eq "sqlite" && $message in {"database is locked" "database table is locked"}) ||
-                $state in {40001 40P01} || ($schema && $state in {23505 42P07 42710 42701})}]
+                $state in {40001 40P01} || ($schema && $state in {55P03 23505 42P07 42710 42701})}]
             if {!$retry || $attempt >= 4} {return -options $opts $message}
             after [expr {50 * ($attempt + 1)}]
         }
@@ -383,7 +383,7 @@ proc ::telemetry::count_recipe_ids {ids os arch environment} {
             set found [::tpersist::_raw $connection {
                 SELECT env_id FROM environments WHERE hash = :hash
                 ORDER BY last_seen DESC, env_id DESC LIMIT 1
-            } [dict create hash [binary decode hex $environment]]]
+            } [dict create hash [string tolower $environment]]]
             if {[llength $found]} {
                 dict set params env_id [dict get [lindex $found 0] env_id]
                 dict set params timestamp [clock seconds]
@@ -424,7 +424,7 @@ proc ::telemetry::event {event_type args} {
     }
     dict for {key value} $args {set [string range $key 1 end] $value}
     if {![regexp -nocase {^[0-9a-f]{64}$} $env]} {error "invalid telemetry environment ID"}
-    set hash [db_value [binary decode hex $env] -type binary]
+    set hash [db_value [string tolower $env] -type text]
     set now [db_value [clock seconds] -type bigint]
     # Validate before writing any dimensions.
     if {[info exists os]} {

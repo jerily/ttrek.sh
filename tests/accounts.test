@@ -6,40 +6,33 @@
 
 package require tconfig::decrypt
 package require tcltest
-package require web-user
+package require ttrek-web-user
 namespace import ::tcltest::*
 set root [file dirname [file dirname [file normalize [info script]]]]
 source [file join $root tcl config.tcl]
 source [file join $root tcl site.tcl]
-foreach package {web-static-wiki web-static-blog treqmon jinja2 tcaptcha} {package require $package}
+foreach package {ttrek-web-wiki ttrek-web-blog ttrek-web-reqmon jinja2 tcaptcha} {package require $package}
 source [file join $root tcl patch.tcl]
 source [file join $root tcl lambda.tcl]
 set ::env(ENV) LOCAL
 set work [makeDirectory account-site]
 set db [::tpersist::db_connect -database :memory: -autobegin false]
-::web::user::initdb $db {db_dialect sqlite}
-package require web-forum
-::web::forum::initdb $db
-::web::static::wiki::initdb $db
-::web::static::blog::initdb $db
+::ttrek::web::user::initdb $db {db_dialect sqlite}
+package require ttrek-web-forum
+::ttrek::web::forum::initdb $db
+::ttrek::web::wiki::initdb $db
+::ttrek::web::blog::initdb $db
 foreach kind {wiki blog} directory {docs blog} {
-    ::web::static::${kind}::sync [dict get [::content_images::database_stores $db {}] $kind] [file join $root content $directory]
+    ::ttrek::web::${kind}::sync [dict get [::content_images::database_stores $db {}] $kind] [file join $root content $directory]
 }
 set account [::app_config::account [::tconfig::read_config [file join $root etc config.local.ini.example]] $root $work]
 # The registration tests use the LOCAL verification code in the response.
 # Exercise the queue transport separately with a captured SQS client.
 dict set account display email_enabled false
 dict set account policy bcrypt_cost 4
-namespace eval ::treqmon::middleware::accountsteststore {
-    variable history {}
-    proc init {config} {variable history; set history {}; set ::treqmon::worker::memstore::recent_requests {}}
-    proc register_datapoint {point} {variable history; lappend history $point}
-    proc get_history_events {} {variable history; return $history}
-    proc register_recent_request {request} {::treqmon::worker::memstore::register_recent_request $request}
-    proc get_recent_requests {} {::treqmon::worker::memstore::get_recent_requests}
-}
+source [file join $root tests fixtures monitor-cache.tcl]
 set settings [dict create rootdir $root content_connection $db content_images {} account $account \
-    treqmon {store {accountsteststore {}}}]
+    request_monitor {}]
 set separated [::private_config::partition $settings]
 set settings [dict get $separated config]
 set siteSecrets [dict get $separated secret_config]
@@ -87,13 +80,13 @@ proc ::accountstest::lambda_request {request version} {
         foreach pair [split [dict get $request queryString] &] {
             set at [string first = $pair]
             if {$at < 0} {continue}
-            set key [::web::user::decode [string range $pair 0 [expr {$at - 1}]]]
-            set value [::web::user::decode [string range $pair [expr {$at + 1}] end]]
+            set key [::ttrek::web::core::decode [string range $pair 0 [expr {$at - 1}]]]
+            set value [::ttrek::web::core::decode [string range $pair [expr {$at + 1}] end]]
             dict set query $key [list S $value]
         }
         if {[info exists query]} {dict set event queryStringParameters [list M $query]}
     }
-    dict set event headers [list M [::web::user::text_fields $headers]]
+    dict set event headers [list M [::ttrek::web::user::text_fields $headers]]
     if {[dict exists $request body]} {
         dict set event body [list S [binary encode base64 -maxlen 0 [dict get $request body]]]
         dict set event isBase64Encoded {BOOL 1}
@@ -124,7 +117,7 @@ proc ::accountstest::request {method path {fields {}}} {
     if {$method eq "POST"} {
         dict set fields csrf $csrf
         set pairs {}
-        dict for {name value} $fields {lappend pairs [::web::user::uri_component $name]=[::web::user::uri_component $value]}
+        dict for {name value} $fields {lappend pairs [::ttrek::web::user::uri_component $name]=[::ttrek::web::user::uri_component $value]}
         dict set request body [join $pairs &]
         dict set request headers content-type application/x-www-form-urlencoded
         dict set request headers Origin $origin
@@ -243,20 +236,23 @@ test accounts-lambda-registration {Lambda verification signs in and redirects to
     set ::accountstest::csrf {}
 } -result {200 302 /docs 200 1 200 302 /docs 200 1 200 302 /docs 200 1}
 
-test accounts-submit-script {login and registration load the fingerprinted script with CDN permission} -setup {
-    set savedCdn $::assets::cdn_origin
-    set ::assets::cdn_origin https://cdn.example
+test accounts-submit-script {login and registration load the package script with CDN permission} -setup {
+    set ::env(ENV) PROD
+    set ::env(CONTENT_IMAGES_CLOUDFRONT_URL) https://cdn.example
+    ::assets::configure {cloudfront_enabled true assets_prefix cdn}
+    set ::env(ENV) LOCAL
 } -body {
     set result {}
     foreach path {/user/login /user/register} {
         lappend result [::accountstest::request GET $path]
         set html [dict get $::accountstest::last body]
-        lappend result [expr {[string first [dict get $::assets::manifest /js/account-forms.js] $html] >= 0}] \
+        lappend result [expr {[string first "https://cdn.example/cdn/v1/pkg/ttrek-web-user/[package provide ttrek-web-user]/assets/account.js" $html] >= 0}] \
             [string match {*script-src 'self' https://cdn.example*} [::responses::header $::accountstest::last Content-Security-Policy]]
     }
     set result
 } -cleanup {
-    set ::assets::cdn_origin $savedCdn
+    unset ::env(CONTENT_IMAGES_CLOUDFRONT_URL)
+    ::assets::configure {}
 } -result {200 1 1 200 1 1}
 
 test accounts-register {real registration uses the shared layout, CAPTCHA and requested password minimum} -body {
@@ -288,7 +284,7 @@ test accounts-shared-query-count {authentication, handler and navigation share i
         lappend result $status $::account_queries
     }
     set result
-} -cleanup {rename count_account_queries {}; unset ::account_queries} -result {200 5 200 4 200 4 200 5}
+} -cleanup {rename count_account_queries {}; unset ::account_queries} -result {200 5 200 4 200 4 200 4}
 
 test accounts-monitor-access {Monitor paths enforce live grants and public footers omit the monitor link} -setup {
     set savedCookie $::accountstest::cookie
@@ -299,12 +295,12 @@ test accounts-monitor-access {Monitor paths enforce live grants and public foote
         foreach group {admin observer} {
             foreach allowed {0 1 0} {
                 set grant [expr {$allowed ? "request_monitor.view" : "forum.moderate"}]
-                ::web::user::sync_access $::accounts::store [dict create $group site@example.com] [dict create $group $grant]
+                ::ttrek::web::user::sync_access $::accounts::store [dict create $group site@example.com] [dict create $group $grant]
                 foreach path {/ /docs /blog /user /forum} {
                     ::accountstest::request GET $path
                     lappend checks [expr {![string match {*href="/request-monitor"*} [dict get $::accountstest::last body]]}]
                 }
-                foreach path {/request-monitor /request-monitor/ /request-monitor/recent /request-monitor/_assets/charts.js} {
+                foreach path {/request-monitor /request-monitor/ /request-monitor/recent} {
                     foreach method {GET HEAD} {
                         lappend checks [expr {[::accountstest::request $method $path] == ($allowed ? 200 : 403)}]
                         if {!$allowed} {
@@ -351,7 +347,7 @@ test accounts-dashboard-access {Dashboard access and individual tool links follo
             {admin_dashboard.manage users.manage request_monitor.view}
             {}
         } {
-            ::web::user::sync_access $::accounts::store {operator site@example.com} [dict create operator [join $grants ,]]
+            ::ttrek::web::user::sync_access $::accounts::store {operator site@example.com} [dict create operator [join $grants ,]]
             set allowed [expr {"admin_dashboard.manage" in $grants}]
             foreach path {/user /user/} {
                 set status [::accountstest::request GET $path]
@@ -369,9 +365,9 @@ test accounts-dashboard-access {Dashboard access and individual tool links follo
                 }
                 if {$method eq "HEAD" && $body ne {}} {error "HEAD /admin returned a body"}
                 if {$method eq "GET" && $allowed} {
-                    foreach {permission path} {request_monitor.view /request-monitor users.manage /user/admin/users} {
-                        if {([string first "href=\"$path\"" $body] >= 0) != ($permission in $grants)} {
-                            error "Incorrect dashboard link to $path with grants: $grants"
+                    foreach {permission marker} {request_monitor.view {href="/request-monitor"} users.manage {class="user-admin"}} {
+                        if {([string first $marker $body] >= 0) != ($permission in $grants)} {
+                            error "Incorrect dashboard content for $permission with grants: $grants"
                         }
                     }
                 }
@@ -384,35 +380,31 @@ test accounts-dashboard-access {Dashboard access and individual tool links follo
     ::accounts::sync_access
 } -result {}
 
-test accounts-recent-requests {The authorized page shows only the last hundred requests and escapes paths and user agents} -body {
-    set ::treqmon::worker::memstore::recent_requests {}
+test accounts-recent-requests {The shared widget displays the latest 100 route patterns without request details} -body {
+    set ::site_monitor::history {}
     ::accountstest::request GET /request-monitor/recent
-    set empty [string match {*No requests have been recorded yet.*} [dict get $::accountstest::last body]]
+    set empty [string match {*No completed requests yet.*} [dict get $::accountstest::last body]]
     for {set i 0} {$i < 105} {incr i} {
         ::site::dispatch $::site::router [dict create method GET path /recent-probe-$i \
             headers [dict create User-Agent {<script>alert("agent")</script>}]] {addr 203.0.113.4}
     }
-    ::site::dispatch $::site::router [dict create method GET path {/<img src=x onerror=alert(1)>} headers {}] {addr 203.0.113.5}
-    set status [::accountstest::request GET /request-monitor/recent]
+    ::site::dispatch $::site::router {method GET path /docs/getting-started queryString token=private}
+    set status [::accountstest::request GET /request-monitor]
     set html [dict get $::accountstest::last body]
-    ::accountstest::request GET /request-monitor
     list $empty $status [regexp -all {<tr>} $html] \
-        [expr {[string first 203.0.113.4 $html] >= 0}] \
-        [expr {[string first {&lt;script&gt;} $html] >= 0 && [string first {<script>alert} $html] < 0}] \
-        [expr {[string first {&lt;img} $html] >= 0 && [string first {<img src=x} $html] < 0}] \
-        [expr {[string first /recent-probe-104 $html] < [string first /recent-probe-6 $html]}] \
-        [expr {[string first {/recent-probe-5<} $html] < 0}] \
-        [string match {*href="/request-monitor/recent">Last 100 requests*} [dict get $::accountstest::last body]]
-} -result {1 200 101 1 1 1 1 1 1}
+        [string match {*Mean response time (ms)*Last minute*Last hour*Recent completed requests*} $html] \
+        [regexp {203.0.113.4|recent-probe|alert\(|token=private} $html] \
+        [string match {*/docs/:path(.*)*} $html] [::responses::header $::accountstest::last Cache-Control]
+} -result {1 200 101 1 0 1 no-store}
 
-test accounts-monitor {Direct and Lambda requests count one account across multiple sessions} -setup {
+test accounts-monitor {Direct and Lambda requests record route patterns without session identity} -setup {
     set savedCookie $::accountstest::cookie
-    set uid [dict get [::web::user::current_user $::accounts::mount \
+    set uid [dict get [::ttrek::web::user::current_user $::accounts::mount \
         [dict create headers [dict create cookie $savedCookie]]] id]
-    set token [::web::user::new_session $::accounts::store auth $uid]
-    set issued [::web::user::set_cookie $::accounts::mount {statusCode 200 headers {} body {}} $token]
+    set token [::ttrek::web::user::new_session $::accounts::store auth $uid]
+    set issued [::ttrek::web::user::set_cookie $::accounts::mount {statusCode 200 headers {} body {}} $token]
     set secondCookie [lindex [split [dict get $issued headers Set-Cookie] {;}] 0]
-    set ::treqmon::middleware::accountsteststore::history {}
+    set ::site_monitor::history {}
 } -body {
     set statuses {}
     foreach version {{} 1.0 2.0} {
@@ -422,50 +414,46 @@ test accounts-monitor {Direct and Lambda requests count one account across multi
             lappend statuses [::accountstest::request GET /docs]
         }
     }
-    set events [::treqmon::get_history_events]
-    set active [dict get [::treqmon::get_active_users $events] minute active_users]
-    set identities [lsort -unique [lmap event $events {lindex $event 2}]]
-    ::accountstest::request GET /request-monitor
-    list [lsort -unique $statuses] [llength $events] [expr {$identities eq [list $uid]}] \
-        [lsort -unique [lmap {bucket values} $active {lindex $values 1}]] \
-        [string match {*Active Users*} [dict get $::accountstest::last body]]
+    set events $::site_monitor::history
+    list [lsort -unique $statuses] [llength $events] [expr {[string first $uid $events] < 0}] \
+        [lsort -unique [lmap event $events {lrange $event 2 end}]]
 } -cleanup {
-    ::web::user::consume $::accounts::store [::web::user::session $::accounts::store $token]
+    ::ttrek::web::user::consume $::accounts::store [::ttrek::web::user::session $::accounts::store $token]
     set ::accountstest::lambdaVersion {}
     set ::accountstest::cookie $savedCookie
-} -result {200 6 1 1 1}
+} -result {200 6 1 {{GET /docs 200}}}
 
-test accounts-monitor-guests {Anonymous, pending, expired and revoked cookies do not count as active users} -setup {
+test accounts-monitor-guests {Anonymous, pending, expired and revoked cookies cannot supply monitor identities} -setup {
     set savedCookie $::accountstest::cookie
-    set uid [dict get [::web::user::current_user $::accounts::mount \
+    set uid [dict get [::ttrek::web::user::current_user $::accounts::mount \
         [dict create headers [dict create cookie $savedCookie]]] id]
     set cookies [list {} [dict get $::accounts::mount -cookie]=invalid]
     foreach kind {anon two-factor auth auth} state {live pending expired revoked} {
-        set token [::web::user::new_session $::accounts::store $kind $uid]
-        set issued [::web::user::set_cookie $::accounts::mount {statusCode 200 headers {} body {}} $token]
+        set token [::ttrek::web::user::new_session $::accounts::store $kind $uid]
+        set issued [::ttrek::web::user::set_cookie $::accounts::mount {statusCode 200 headers {} body {}} $token]
         lappend cookies [lindex [split [dict get $issued headers Set-Cookie] {;}] 0]
-        set row [::web::user::session $::accounts::store $token]
+        set row [::ttrek::web::user::session $::accounts::store $token]
         if {$state eq "expired"} {
             ::tsession::sql::update [dict get $::accounts::store -sessions] [dict get $row id] \
                 [dict create expires [expr {[clock seconds] - 1}]]
         } elseif {$state eq "revoked"} {
-            ::web::user::consume $::accounts::store $row
+            ::ttrek::web::user::consume $::accounts::store $row
         }
     }
-    set ::treqmon::middleware::accountsteststore::history {}
+    set ::site_monitor::history {}
 } -body {
     foreach cookie $cookies {
         set ::accountstest::cookie $cookie
         ::accountstest::request GET /docs
     }
-    # An inbound legacy session field must not bypass web-user authentication.
+    # An inbound legacy session field must not bypass ttrek-web-user authentication.
     ::site::dispatch $::site::router {method GET path /docs session {loggedin true id forged}}
-    set events [::treqmon::get_history_events]
-    list [llength $events] [lsort -unique [lmap event $events {lindex $event 2}]] \
-        [dict get [::treqmon::get_active_users $events] minute active_users]
+    set events $::site_monitor::history
+    list [llength $events] [lsort -unique [lmap event $events {lrange $event 2 end}]] \
+        [expr {[string first $uid $events] < 0 && [string first forged $events] < 0}]
 } -cleanup {
     set ::accountstest::cookie $savedCookie
-} -result {7 {{}} {}}
+} -result {7 {{GET /docs 200}} 1}
 
 test accounts-members {Signed-in navigation follows the session and changes back immediately on logout} -body {
     set result {}
@@ -476,11 +464,10 @@ test accounts-members {Signed-in navigation follows the session and changes back
             [expr {![string match {*class="pure-menu-link">Sign in</a>*} $html]}] \
             [expr {[::responses::header $::accountstest::last Cache-Control] eq "no-store"}]
     }
-    ::accountstest::request POST /user/logout
-    lappend result [string match {*class="pure-menu-link">Sign in</a>*} [dict get $::accountstest::last body]]
+    set logout [::accountstest::request POST /user/logout]
+    lappend result [expr {$logout == 303 && [::responses::header $::accountstest::last Location] eq "/user/login"}]
     ::accountstest::request GET /
     lappend result [string match {*class="pure-menu-link">Sign in</a>*} [dict get $::accountstest::last body]]
-    lappend result [expr {[lindex [lindex [::treqmon::get_history_events] end] 2] eq {}}]
     lsort -unique $result
 } -result 1
 
@@ -589,7 +576,7 @@ test accounts-close-account {direct and Lambda account closure confirms the pass
         lappend result [string match {*Your account has been closed.*} $html] \
             [string match {*class="pure-menu-link">Sign in</a>*} $html] \
             [expr {![string match {*class="pure-menu-link">Account</a>*} $html]}] \
-            [expr {[::web::user::user_by_email $::accounts::store $email] eq {}}] \
+            [expr {[::ttrek::web::user::user_by_email $::accounts::store $email] eq {}}] \
             [::accountstest::request GET /user]
     }
     set result
@@ -607,7 +594,7 @@ test accounts-local-queue {local mail passes its configured queue URL and region
     proc ::aws::sqs::create {options} {set ::sqsOptions $options; return ::accountstest::capture_queue}
     proc ::accountstest::capture_queue {method args} {if {$method eq "send_message"} {lassign $args ::queueUrl body; set ::mailBody [::tjson::json_to_simple $body]}}
 } -body {
-    ::web::user::deliver $localMail verify member@example.com 012345
+    ::ttrek::web::user::deliver $localMail verify member@example.com 012345
     list $::sqsOptions $::queueUrl \
         [dict get $::mailBody message to] [string match {*012345*} [dict get $::mailBody message text]]
 } -cleanup {
@@ -637,14 +624,14 @@ test accounts-ses {production configuration sends verification and recovery thro
     dict set input account email_queue_enabled false
     dict for {key value} [dict get $account secret_config] {dict set input account $key $value}
     set production [::app_config::account $input $root]
-    set mail [dict create -store [dict replace $::accounts::store -config [dict merge [dict get $::accounts::store -config] [dict get $production policy]]] \
+    set mail [dict create -flows [split [dict get $production display enabled_flows] ,] -store [dict replace $::accounts::store -config [dict merge [dict get $::accounts::store -config] [dict get $production policy]]] \
         -config [dict get $production display] -prefix [dict get $production display prefix]]
-    ::web::user::validate_email_config $mail
-    set result [list [dict get $production policy email_verification_required] \
+    ::ttrek::web::user::validate_email_config $mail
+    set result [list [expr {"password-login" in [dict get $mail -flows]}] \
         [dict get $production policy verification_emails_enabled] [dict get $production display email_enabled]]
     foreach purpose {verify reset} {
         set ::accountstest::ses_destroyed 0
-        ::web::user::deliver $mail $purpose member@example.com 012345
+        ::ttrek::web::user::deliver $mail $purpose member@example.com 012345
         set message $::accountstest::ses_message
         lappend result [list [dict get $::accountstest::ses_options region] [dict get $message from] \
             [dict get $message to] [string match {*012345*} [dict get $message text]] $::accountstest::ses_destroyed]
@@ -655,9 +642,9 @@ test accounts-ses {production configuration sends verification and recovery thro
     rename ::aws::ses::create {}
     rename ::accountstest::real_ses_create ::aws::ses::create
     rename ::accountstest::ses_client {}
-} -result {true true true {eu-central-1 noreply@ttrek.sh member@example.com 1 1} {eu-central-1 noreply@ttrek.sh member@example.com 1 1}}
+} -result {1 true true {eu-central-1 noreply@ttrek.sh member@example.com 1 1} {eu-central-1 noreply@ttrek.sh member@example.com 1 1}}
 
-test accounts-email-queue-config {SSM String and SecureString queue URLs reach mounted web-user delivery} -setup {
+test accounts-email-queue-config {SSM String and SecureString queue URLs reach mounted ttrek-web-user delivery} -setup {
     package require tconfig::encrypt
     package require tconfig::decrypt
     package require pure-tcl-aws-sqs 1.0.0
@@ -694,9 +681,9 @@ test accounts-email-queue-config {SSM String and SecureString queue URLs reach m
         set production [::app_config::account $input $root]
         set display [dict get $production display]
         dict set display prefix /queue-$type
-        dict set display google_enabled false
-        set mail [::web::user::mount $queueRouter -store [dict replace $::accounts::store -config [dict merge [dict get $::accounts::store -config] [dict get $production policy]]] -config $display]
-        ::web::user::deliver $mail verify member@example.com 012345
+        dict set display enabled_flows password-login,email-login
+        set mail [::ttrek::web::user::prepare_mount -store [dict replace $::accounts::store -config [dict merge [dict get $::accounts::store -config] [dict get $production policy]]] -config $display]
+        ::ttrek::web::user::deliver $mail verify member@example.com 012345
         lappend result $::accountstest::sqs_region $::accountstest::sqs_url
     }
     set result
@@ -717,27 +704,27 @@ test accounts-email-login {site email-code sign-in verifies an unverified accoun
     set store $::accounts::store
     set uid user_[::ksuid::generate_ksuid]
     set email code-login@example.com
-    ::web::user::insert $store web_user_users [dict create id $uid active 1 verified 0 \
-        email_key [::web::user::email_key $store $email] email [::web::user::seal $store $email [list email $uid]] \
+    ::ttrek::web::user::insert $store web_user_users [dict create id $uid active 1 verified 0 \
+        email_key [::ttrek::web::user::email_key $store $email] email [::ttrek::web::user::seal $store $email [list email $uid]] \
         password {} mfa_secret {} last_step -1 revision 0 created_at [clock seconds]]
 } -body {
     set result [list [::accountstest::request GET /user/login]]
-    lappend result [string match {*Login</h1>*Email me a one-time code*OR*Email <input*Password <input*} [dict get $::accountstest::last body]]
+    lappend result [string match {*Login</h1>*Email <input*Password <input*flow=email-login*Email me a one-time code*} [dict get $::accountstest::last body]]
     lappend result [::accountstest::request GET /user/email-login?return_to=%2Fdocs]
     lappend result [::accountstest::request POST /user/email-login?return_to=%2Fdocs [dict create email $email]]
     regexp {name="captcha_id" value="([^"]+)"} [dict get $::accountstest::last body] -> id
     lappend result [::accountstest::request POST /user/email-login?return_to=%2Fdocs [dict create \
         email $email captcha_id $id captcha_answer $::accountstest::answer]]
-    lappend result [dict get [::web::user::user_by_id $store $uid] verified]
+    lappend result [dict get [::ttrek::web::user::user_by_id $store $uid] verified]
     regexp {id="local-code">([0-9]+)</code>} [dict get $::accountstest::last body] -> code
     lappend result [::accountstest::request POST /user/email-login/verify?return_to=%2Fdocs [dict create code $code]] \
         [dict get $::accountstest::last headers Location] \
-        [expr {[dict get [::web::user::user_by_id $store $uid] last_email_login_at] > 0}] \
-        [dict get [::web::user::user_by_id $store $uid] verified]
+        [expr {[dict get [::ttrek::web::user::user_by_id $store $uid] last_email_login_at] > 0}] \
+        [dict get [::ttrek::web::user::user_by_id $store $uid] verified]
     set result
 } -cleanup {
-    ::web::user::revoke $store $uid
-    ::web::user::remove $store web_user_users [dict create id $uid]
+    ::ttrek::web::user::revoke $store $uid
+    ::ttrek::web::user::remove $store web_user_users [dict create id $uid]
     set ::accountstest::cookie $savedCookie
     set ::accountstest::csrf $savedCsrf
 } -result {200 1 200 400 200 0 302 /docs 1 1}
@@ -746,7 +733,7 @@ rename ::tcaptcha::image {}
 rename ::tcaptcha::site_test_image ::tcaptcha::image
 $::site::router destroy
 ::tpersist::db_disconnect $db
-::web::user::release $::accounts::mount
+::ttrek::web::user::release $::accounts::mount
 set ::accounts::mount {}
 removeDirectory $work
 set failed $::tcltest::numTests(Failed)

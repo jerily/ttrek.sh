@@ -1,20 +1,20 @@
 package require tconfig::decrypt
 package require tcltest
-package require web-user 1.0.0
-package require web-forum 1.0.0
+package require ttrek-web-user 3.0.11
+package require ttrek-web-forum 2.0.2
 namespace import ::tcltest::*
 set root [file dirname [file dirname [file normalize [info script]]]]
 source [file join $root tcl config.tcl]
 source [file join $root tcl site.tcl]
-foreach package {web-static-wiki web-static-blog} {package require $package}
+foreach package {ttrek-web-wiki ttrek-web-blog} {package require $package}
 source [file join $root tcl patch.tcl]
 source [file join $root tcl lambda.tcl]
 set ::env(ENV) LOCAL
 set work [makeDirectory forum-site]
 set db [::tpersist::db_connect -database :memory: -autobegin false]
-::web::user::initdb $db {db_dialect sqlite}
-::web::forum::initdb $db
-foreach package {wiki blog} {::web::static::${package}::initdb $db}
+::ttrek::web::user::initdb $db {db_dialect sqlite}
+::ttrek::web::forum::initdb $db
+foreach package {wiki blog} {::ttrek::web::${package}::initdb $db}
 set raw {groups {admin mira@example.com} forum {moderation true posting_captcha true page_size 2}}
 dict set raw account [dict get [::tconfig::read_config [file join $root etc config.local.ini.example]] account]
 set settings [dict create rootdir $root content_connection $db content_images {} \
@@ -26,9 +26,9 @@ set siteSecrets [dict get $separated secret_config]
 ::accounts::ensure
 set store $::accounts::store
 set uid user_[ksuid::generate_ksuid]
-::web::user::insert $store web_user_users [dict create id $uid active 1 verified 1 email_key [::web::user::email_key $store mira@example.com] email [::web::user::seal $store mira@example.com [list email $uid]] password unused mfa_secret {} last_step -1 revision 0 created_at 1]
-set token [::web::user::new_session $store auth $uid]
-set cookie [lindex [split [dict get [::web::user::set_cookie $::accounts::mount {} $token] headers Set-Cookie] {;}] 0]
+::ttrek::web::user::insert $store web_user_users [dict create id $uid active 1 verified 1 email_key [::ttrek::web::user::email_key $store mira@example.com] email [::ttrek::web::user::seal $store mira@example.com [list email $uid]] password unused mfa_secret {} last_step -1 revision 0 created_at 1]
+set token [::ttrek::web::user::new_session $store auth $uid]
+set cookie [lindex [split [dict get [::ttrek::web::user::set_cookie $::accounts::mount {} $token] headers Set-Cookie] {;}] 0]
 set signed [dict create method GET headers [dict create cookie $cookie]]
 set ::site_lambda::router $::site::router
 
@@ -41,15 +41,15 @@ test site-forum-1 {forum uses the host layout and replaces the Home navigation l
 } -result {200 1 0 1 no-store}
 
 test site-forum-2 {startup is read-only; explicit patch sync grants and revokes permissions} -body {
-    set before [::web::user::permissions $store $uid]
+    set before [::ttrek::web::user::permissions $store $uid]
     set event {{"source":"ttrek.patch","task":"task_sync_access"}}
     set result [::tjson::json_to_simple [::site_lambda::handle $event {}]]
-    set granted [::web::user::permissions $store $uid]
+    set granted [::ttrek::web::user::permissions $store $uid]
     set queue [$::site::router dispatch [dict merge $signed {path /forum/moderation}]]
     dict set ::site::settings account access groups admin {}
     ::site_lambda::handle $event {}
     list $before [dict get $result ok] $granted [dict get $queue statusCode] \
-        [::web::user::permissions $store $uid] \
+        [::ttrek::web::user::permissions $store $uid] \
         [dict get [$::site::router dispatch [dict merge $signed {path /forum/moderation}]] statusCode]
 } -result {{} 1 {admin_dashboard.manage blog.edit forum.moderate request_monitor.view users.manage wiki.edit} 200 {} 403}
 
@@ -68,16 +68,16 @@ test site-users-admin {The account overview leads administrators to the protecte
     set account [::site::dispatch $::site::router [dict merge $signed {path /user}]]
     set dashboard [::site::dispatch $::site::router [dict merge $signed {path /admin}]]
     set page [::site::dispatch $::site::router [dict merge $signed {path /user/admin/users}]]
-    set html [dict get $page body]
+    set html [dict get $dashboard body]
     dict set ::site::settings account access groups admin {}
     ::site_lambda::handle {{"source":"ttrek.patch","task":"task_sync_access"}} {}
     list [string match {*href="/admin">Admin dashboard*} [dict get $account body]] \
-        [string match {*href="/user/admin/users"*} [dict get $dashboard body]] \
-        [dict get $page statusCode] [dict get $page headers Cache-Control] \
-        [string match {*mira@example.com*} $html] [string match {*Authenticator / MFA*} $html] \
+        [string match {*class="user-admin"*href="/admin?sort=registered"*} $html] \
+        [dict get $page statusCode] [::responses::header $dashboard Cache-Control] \
+        [string match {*m•••@example.com*} $html] [string match {*Authenticator / MFA*} $html] \
         [string match {*pure-menu-link">Forum*} $html] \
-        [dict get [::site::dispatch $::site::router [dict merge $signed {path /user/admin/users}]] statusCode]
-} -result {1 1 200 no-store 1 1 1 403}
+        [dict get [::site::dispatch $::site::router [dict merge $signed {path /admin}]] statusCode]
+} -result {1 1 404 no-store 1 1 1 403}
 
 test site-package-cdn {Forum, editor and admin pages use stable CloudFront assets with an allowed CSP origin} -setup {
     set originalSettings $::site::settings
@@ -95,11 +95,11 @@ test site-package-cdn {Forum, editor and admin pages use stable CloudFront asset
     ::site::mount $::site::router -secret_config $siteSecrets
 } -body {
     set checks {}
-    foreach {path assets} {
-        /forum {/forum/_assets/forum.css}
-        /forum/new {/forum/_assets/forum.css /forum/_assets/editor.css /forum/_assets/markdown-editor.bundle.js}
-        /user/admin/users {/user/_assets/admin.css}
-    } {
+    set forum /v1/pkg/ttrek-web-forum/[package provide ttrek-web-forum]/assets/forum.css
+    set editor [dict keys [::assets::package_files] */markdown-editor.*]
+    if {[llength $editor] != 2} {error "Expected editor stylesheet and module"}
+    set admin /v1/pkg/ttrek-web-user/[package provide ttrek-web-user]/assets/admin.css
+    foreach {path assets} [list /forum $forum /forum/new [linsert $editor 0 $forum] /admin $admin] {
         set response [::site::dispatch $::site::router [dict merge $signed [dict create path $path]]]
         set html [dict get $response body]
         lappend checks [expr {[dict get $response statusCode] == 200}]
@@ -126,27 +126,27 @@ test site-package-cdn {Forum, editor and admin pages use stable CloudFront asset
 
 test site-users-id-migration {private patch migrates user identity and existing sessions idempotently} -body {
     set old [::ksuid::generate_ksuid]
-    set hash [::web::user::password_hash {a migration password} {bcrypt_cost 4}]
-    ::web::user::insert $store web_user_users [dict create id $old active 1 verified 1 \
-        email_key [::web::user::email_key $store before@example.com] \
-        email [::web::user::seal $store before@example.com [list email $old]] \
-        password [::web::user::seal $store $hash [list password-hash $old]] \
+    set hash [::ttrek::web::user::password_hash {a migration password} {bcrypt_cost 4}]
+    ::ttrek::web::user::insert $store web_user_users [dict create id $old active 1 verified 1 \
+        email_key [::ttrek::web::user::email_key $store before@example.com] \
+        email [::ttrek::web::user::seal $store before@example.com [list email $old]] \
+        password [::ttrek::web::user::seal $store $hash [list password-hash $old]] \
         mfa_secret {} last_step -1 revision 0 created_at 1]
-    set token [::web::user::new_session $store auth $old]
+    set token [::ttrek::web::user::new_session $store auth $old]
     set event {{"source":"ttrek.patch","task":"task_migrate_user_ids"}}
     set first [::tjson::json_to_simple [::site_lambda::handle $event {}]]
     set second [::tjson::json_to_simple [::site_lambda::handle $event {}]]
-    set user [::web::user::user_by_id $store user_$old]
+    set user [::ttrek::web::user::user_by_id $store user_$old]
     set public [::site_lambda::handle {{"source":"ttrek.patch","task":"task_migrate_user_ids","httpMethod":"POST","path":"/patch","headers":{},"body":""}} {}]
     set public [::tjson::json_to_simple $public]
     list [dict get $first completed] [dict get $second completed] \
-        [dict get [::web::user::public_user $store $user] email] \
-        [expr {[dict get [::web::user::session $store $token] uid] eq "user_$old"}] \
+        [dict get [::ttrek::web::user::public_user $store $user] email] \
+        [expr {[dict get [::ttrek::web::user::session $store $token] uid] eq "user_$old"}] \
         [expr {[dict get $public statusCode] in {404 405}}]
 } -result {{users:1 registrations:0 profiles:0 sessions:1} {users:0 registrations:0 profiles:0 sessions:0} before@example.com 1 1}
 
 $::site::router destroy
-::web::user::release $::accounts::mount
+::ttrek::web::user::release $::accounts::mount
 ::tpersist::db_disconnect $db
 removeDirectory $work
 cleanupTests

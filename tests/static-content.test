@@ -11,24 +11,17 @@ namespace import ::tcltest::*
 set root [file dirname [file dirname [file normalize [info script]]]]
 source [file join $root tests fixtures deny-thread.tcl]
 source [file join $root tcl site.tcl]
-foreach package {web-static-wiki web-static-blog treqmon jinja2 tratelimit pure-tcl-aws-s3} {package require $package}
+foreach package {ttrek-web-wiki ttrek-web-blog ttrek-web-reqmon jinja2 tratelimit pure-tcl-aws-s3} {package require $package}
 source [file join $root tcl config.tcl]
 source [file join $root tcl telemetry.tcl]
 ::telemetry::init_local {dialect sqlite database :memory:} [list [file join $root tests fixtures registry]]
 set settings [dict create rootdir $root releases [::app_config::releases {}] \
-    content_connection $::telemetry::connection content_images {} treqmon {store {valkeystore {}}}]
-# Rendering tests stub only the store I/O; integration tests exercise real Valkey.
-proc ::treqmon::middleware::valkeystore::init {config} {}
-proc ::treqmon::middleware::valkeystore::register_recent_request {request} {}
-proc ::treqmon::middleware::valkeystore::get_recent_requests {} {return {}}
-# Provide the get history events test fixture.
-proc ::treqmon::middleware::valkeystore::get_history_events {} {return {}}
-# Provide the register datapoint test fixture.
-proc ::treqmon::middleware::valkeystore::register_datapoint {datapoint} {}
+    content_connection $::telemetry::connection content_images {} request_monitor {}]
+source [file join $root tests fixtures monitor-cache.tcl]
 foreach {kind directory} {wiki docs blog blog} {
-    ::web::static::${kind}::initdb $::telemetry::connection
+    ::ttrek::web::${kind}::initdb $::telemetry::connection
     set store [dict get [::content_images::database_stores $::telemetry::connection {}] $kind]
-    ::web::static::${kind}::sync $store [file join $root content $directory]
+    ::ttrek::web::${kind}::sync $store [file join $root content $directory]
 }
 ::site::init_worker $settings
 # Provide the request test fixture.
@@ -44,6 +37,12 @@ test monitor-no-accounts {The monitor fails closed when accounts are not configu
 # The remaining monitor tests focus on rendering and asset policies.
 rename ::accounts::can_view_monitor ::accounts::real_can_view_monitor
 proc ::accounts::can_view_monitor {request context} {return 1}
+# This fixture has no account database. Grant the registered widget only.
+proc ::accounts::ensure {} {return {}}
+package require ttrek-web-user
+proc ::ttrek::web::user::widget_access {mount rule request context} {
+    expr {[dict get $rule permission] eq "request_monitor.view"}
+}
 test static-1 {documentation and blog mount with the host layout} -body {
     set docs [request /docs/getting-started]
     set blog [request /blog]
@@ -78,26 +77,19 @@ test static-4 {HEAD and safe content headers} -body {
 test static-5 {The package-owned monitor uses the shared site layout and assets} -body {
     set response [request /request-monitor]
     set html [dict get $response body]
-    list [dict get $response statusCode] [regexp -all {<canvas } $html] \
+    list [dict get $response statusCode] [string match {*Mean response time (ms)*} $html] \
         [string match {*class="site-header"*} $html] [expr {[string first [::assets::url /css/site.css] $html] >= 0}] \
         [string match {*class="footer is-center"*} $html] \
         [string match {*<title>Request Monitor · ttrek</title>*} $html] \
-        [string match {*src="/request-monitor/_assets/charts.js"*} $html] \
+        [string match {*Recent completed requests*} $html] \
         [dict get [request /request-monitor/_assets/charts.js] statusCode] \
         [dict get [request /request-monitor HEAD] body] \
         [dict get [request /request-monitor POST] statusCode]
-} -result {200 6 1 1 1 1 1 200 {} 405}
-test static-6 {The configured monitor master is passed to the package mount} -setup {
-    set router [::tpathexp::router]
-} -body {
-    ::site::configure [dict replace $settings request_monitor {master_template blog-master.html.jinja}]
-    ::site::mount $router
-    set html [dict get [::site::dispatch $router {method GET path /request-monitor}] body]
-    list [string match {*class="site-main documentation blog-content"*} $html] [regexp -all {<canvas } $html]
-} -cleanup {
-    $router destroy
-    ::site::configure $settings
-} -result {1 6}
+} -result {200 1 1 1 1 1 1 404 {} 405}
+test static-6 {redirect-free legacy bookmarks open the shared widget} -body {
+    set html [dict get [request /request-monitor/recent] body]
+    list [string match {*class="site-main request-monitor"*} $html] [string match {*Recent completed requests*} $html]
+} -result {1 1}
 test static-7 {A missing monitor master fails during artifact validation} -setup {
     set router [::tpathexp::router]
 } -body {
@@ -235,7 +227,7 @@ test assets-layouts {Site and package-rendered layouts resolve the manifest} -bo
         }
     }
     lappend results [expr {[string first [::assets::url /js/chart.umd.js] \
-        [dict get [request /request-monitor] body]] >= 0}]
+        [dict get [request /request-monitor] body]] < 0}]
     lsort -unique $results
 } -result 1
 
@@ -267,8 +259,7 @@ test assets-cdn {PROD uses CloudFront for CSS, scripts and favicons on every hos
             lappend checks [string match {*frame-ancestors 'none'*} $policy]
         }
         if {$path eq "/request-monitor"} {
-            lappend checks [string match {*src="https://cdn.example/cdn/request-monitor/_assets/charts.js"*} $html] \
-                [expr {[string first [::assets::url /js/chart.umd.js] $html] >= 0}]
+            lappend checks [string match {*Recent completed requests*} $html]
         }
     }
     lsort -unique $checks
@@ -301,7 +292,7 @@ test assets-cdn-disabled {disabled PROD and enabled LOCAL keep existing asset UR
                     [string match {*href="/assets/favicon.svg"*} $html] \
                     [expr {[string first https://cdn.example [::responses::header $response Content-Security-Policy]] < 0}]
                 if {$path eq "/request-monitor"} {
-                    lappend checks [string match {*src="/request-monitor/_assets/charts.js"*} $html]
+                    lappend checks [string match {*Recent completed requests*} $html]
                 }
             }
         } finally {$localRouter destroy}
@@ -479,9 +470,10 @@ test static-images-config {separate image directories and keys serve both mounts
     set imageSettings [::app_config::content_images {content_images {bucket configured-images \
         region eu-central-1 prefix configured-prefix}} $imageRoot]
     ::site::configure [dict replace $settings rootdir $imageRoot content_images $imageSettings]
+    ::content_images::stage $imageRoot $imageSettings [file join $imageRoot staged]
     foreach {kind directory} {wiki docs blog blog} {
         set store [dict get [::content_images::database_stores $::telemetry::connection $imageSettings] $kind]
-        ::web::static::${kind}::sync $store [file join $imageRoot content $directory]
+        ::ttrek::web::${kind}::sync $store [file join $imageRoot staged $directory]
     }
     ::site::mount $imageRouter
     set result {}
@@ -517,10 +509,7 @@ test static-rate-limits {Mounted custom-route limits count once, record rejectio
     ::site::configure $limitedSettings
     set limitRouter [::tpathexp::router]
     ::site::mount $limitRouter
-    set monitored {}
-    rename ::treqmon::middleware::valkeystore::register_datapoint ::saved_register_datapoint
-    # Provide the register datapoint test fixture.
-    proc ::treqmon::middleware::valkeystore::register_datapoint {point} {lappend ::monitored $point}
+    set ::site_monitor::history {}
 } -body {
     # Direct router dispatch proves the hooks belong to the mount.
     set first [$limitRouter dispatch {method GET path /debug} {addr 127.0.0.1}]
@@ -529,15 +518,13 @@ test static-rate-limits {Mounted custom-route limits count once, record rejectio
     set other [::site::dispatch $limitRouter {method GET path /logo}]
     list [dict get $first statusCode] [dict get $limited statusCode] [dict get $limited body] \
         [dict get $limited headers Retry-After] [dict get $other statusCode] \
-        [llength $monitored] \
+        [lmap event $::site_monitor::history {lindex $event 4}] \
         [llength [dict get $::tratelimit::middleware::localstore::requests __RL__/__GLOBAL__/ip/127.0.0.1]] \
         [::responses::header $first Set-Cookie] [::responses::header $limited Set-Cookie]
 } -cleanup {
     $limitRouter destroy
-    rename ::treqmon::middleware::valkeystore::register_datapoint {}
-    rename ::saved_register_datapoint ::treqmon::middleware::valkeystore::register_datapoint
     ::site::configure $settings
-} -result {200 429 {} 60 200 3 3 {} {}}
+} -result {200 429 {} 60 200 {200 429 200} 3 {} {}}
 
 $::site::router destroy
 set failed $::tcltest::numTests(Failed)

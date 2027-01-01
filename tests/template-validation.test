@@ -30,11 +30,8 @@ test templates-artifact-broken-host {packaging still rejects broken host templat
 } -returnCodes error -match glob -result *
 
 set providers {
-    ::web::user::prepare_templates
-    ::web::forum::prepare_templates
-    ::web::static::wiki::prepare_templates
-    ::web::static::blog::prepare_templates
-    ::treqmon::view::prepare_templates
+    ::ttrek::web::user::prepare_templates
+    ::ttrek::web::forum::prepare_templates
 }
 foreach provider $providers {
     test templates-compose-$provider {the provider validates host layout dependencies by default} -body {
@@ -49,11 +46,21 @@ foreach provider $providers {
         rename ::jinja2::validate ::jinja2::real_validate
         proc ::jinja2::validate {args} {error "Unexpected runtime validation"}
     } -body {
-        dict exists [$provider {validate_templates false}] page.html.jinja
+        dict exists [$provider {validate_templates false}] layout-page.html.jinja
     } -cleanup {
         rename ::jinja2::validate {}
         rename ::jinja2::real_validate ::jinja2::validate
     } -result 1
+}
+
+foreach kind {wiki blog} {
+    test templates-content-$kind {native content templates validate dependencies in the site layout} -body {
+        set original $::views::templates
+        try {
+            dict set ::views::templates [lindex [::views::package_info $kind] 1] {{% extends "missing.html.jinja" %}}
+            ::views::package_templates $kind true
+        } finally {set ::views::templates $original}
+    } -returnCodes error -match glob -result *missing.html.jinja*
 }
 
 test templates-site-runtime {production site configuration never calls the validator} -setup {
@@ -66,18 +73,25 @@ test templates-site-runtime {production site configuration never calls the valid
     rename ::jinja2::real_validate ::jinja2::validate
 } -result {}
 
+proc probe_mount {router mount secrets} {
+    set command [lindex $mount 0]
+    set options [dict create {*}[lrange $mount 1 end] -secret_config $secrets]
+    $command $router [dict create options $options]
+}
+
 foreach mount {
-    {::web::static::wiki::mount -store {kind wiki} -prefix /probe}
-    {::web::static::blog::mount -store {kind blog} -prefix /probe}
-    {::web::forum::mount -store {fixture true} -user {fixture true} -prefix /probe}
-    {::treqmon::mount -prefix /probe -middleware false}
+    {::ttrek::web::wiki::mount -store {kind wiki} -prefix /probe}
+    {::ttrek::web::blog::mount -store {kind blog} -prefix /probe}
+    {::ttrek::web::forum::mount -store {fixture true} -user {fixture true} -prefix /probe}
 } {
     set command [lindex $mount 0]
-    test templates-secret-$command {unused mount secrets are accepted but never retained} -setup {
+    test templates-secret-$command {unused mount secrets are rejected or discarded} -setup {
         set router [::tpathexp::router]
     } -body {
-        set result [$command $router {*}[lrange $mount 1 end] \
-            -secret_config {password private-marker}]
+        if {[catch {probe_mount $router $mount {password private-marker}} result]} {
+            if {$result ni {{unknown option: -secret_config} {Undeclared secret input for ttrek-web-forum}}} {error $result}
+            set result {}
+        }
         list [dict exists $result -secret_config] [string match *private-marker* $result] \
             [string match *private-marker* [$router match GET /probe]]
     } -cleanup {$router destroy} -result {0 0 0}
@@ -85,7 +99,7 @@ foreach mount {
     test templates-secret-shape-$command {reserved mount secrets must still be a dictionary} -setup {
         set router [::tpathexp::router]
     } -body {
-        set failed [catch {$command $router {*}[lrange $mount 1 end] -secret_config {password}}]
+        set failed [catch {probe_mount $router $mount {password}}]
         list $failed [dict get [$router match GET /probe] statusCode]
     } -cleanup {$router destroy} -result {1 404}
 }
@@ -112,12 +126,16 @@ puts $channel {
     }
 }
 close $channel
+package require ttrek-web-components
+set componentPrefix [file dirname [file dirname $::ttrek::web::components::root]]
 set prepare [list exec env -u TTREK_PRODUCTION_CONFIG -u TTREK_PUBLIC_REGISTRY \
-    [info nameofexecutable] [file join $stage devops prepare-lambda.tcl] 2>@1]
+    TDEVOPS_PREFIX=$componentPrefix [info nameofexecutable] [file join $stage devops prepare-lambda.tcl] 2>@1]
 
 test templates-package-no-sqlite {the packaging hook keeps its SQLite skip after validation} -body {
-    string match {*Skipping SQLite-backed packaging smoke checks*} [{*}$prepare]
-} -result 1
+    set output [{*}$prepare]
+    list [string match {*Skipping SQLite-backed packaging smoke checks*} $output] \
+        [file isfile [file join $stage local share ttrek-web-components manifest.json]]
+} -cleanup {file delete -force [file join $stage local]} -result {1 1}
 
 test templates-package-broken-no-sqlite {broken templates fail packaging even without SQLite} -setup {
     set channel [open [file join $stage www docs-master.html.jinja] w]

@@ -9,9 +9,9 @@ namespace eval ::site_profile {
         ::site::invoke handler
         ::site::package_dispatch handler
         ::site::middleware_enter middleware_init
-        ::treqmon::middleware::enter monitor_enter
-        ::treqmon::middleware::leave monitor_leave
-        ::accounts::monitor_enter authentication
+        ::ttrek::web::adapters::observe_enter monitor_enter
+        ::ttrek::web::adapters::observe_leave monitor_leave
+        ::ttrek::web::user::current_user authentication
         ::accounts::monitor_authorize authorization
         ::tratelimit::middleware::enter rate_limit
         ::tratelimit::middleware::enter_route route_rate_limit
@@ -34,8 +34,6 @@ namespace eval ::site_profile {
         ::responses::prepare response_prepare
         ::tjson::json_to_simple json_decode
         ::tjson::typed_to_json json_encode
-        ::treqmon::middleware::valkeystore::register_datapoint monitor_store
-        ::treqmon::middleware::valkeystore::register_recent_request monitor_recent
         ::tratelimit::middleware::valkeystore::consume rate_limit_store
         ::package package
         ::source source

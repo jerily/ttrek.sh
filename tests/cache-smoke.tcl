@@ -16,7 +16,7 @@ try {
     if {$action eq "disconnect"} {
         $client raw CLIENT KILL TYPE normal SKIPME yes
     } else {
-        if {[$client LLEN history_events] == 0} {error "Request events are missing from Valkey"}
+        if {[$client LLEN 0:m:events] == 0} {error "Request events are missing from Valkey"}
         if {![llength [$client KEYS __RL__/*]]} {error "Rate-limit counters are missing from Valkey"}
         puts "Valkey contains request history and rate-limit counters"
     }
