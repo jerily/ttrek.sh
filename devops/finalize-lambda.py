@@ -2,10 +2,20 @@
 """Check runtime files, omit website content, and set executable modes."""
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import tempfile
 import zipfile
+
+
+# The Markdown packages pull in tdbcsqlite3 even for PostgreSQL builds.
+SQLITE_RUNTIME = re.compile(
+    r"local/(?:bin/sqlite3|lib(?:64)?/(?:"
+    r"(?:sqlite|libsqlite|tdbcsqlite|tpersist-sqlite|tsession-sqlite).*"
+    r"|tcl[89]/[^/]+/tdbc/sqlite3-[^/]+))"
+)
+
 
 def finalize(path):
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, suffix=".zip")
@@ -18,6 +28,8 @@ def finalize(path):
                 raise ValueError("Local configuration must not be in the deployment archive")
             for entry in source.infolist():
                 if entry.filename.startswith("content/") or entry.filename == "etc/content-snapshot.data":
+                    continue
+                if SQLITE_RUNTIME.fullmatch(entry.filename):
                     continue
                 if entry.filename in ("bootstrap", "local/bin/tclsh"):
                     entry.create_system = 3

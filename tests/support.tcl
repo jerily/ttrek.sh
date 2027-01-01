@@ -83,6 +83,7 @@ proc ::test_support::start {command logPath {environment {}} {directory {}}} {
     } finally {cd $previous}
     chan configure $channel -blocking 0 -translation binary
     set log [open $logPath wb]
+    chan configure $log -buffering none
     dict set jobs $channel [dict create pid [lindex [pid $channel] 0] log $log finished 0]
     fileevent $channel readable [list ::test_support::drain $channel]
     return $channel

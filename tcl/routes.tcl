@@ -7,7 +7,9 @@
 # Shared by the direct HTTP server and the Lambda HTTP-event adapter.
 set routes {
     GET /admin ::accounts::dashboard get_admin_dashboard
-    GET /request-monitor/recent get_recent_requests_handler get_recent_requests
+    GET /request-monitor ::site_monitor::overview get_request_monitor
+    GET /request-monitor/ ::site_monitor::overview get_request_monitor
+    GET /request-monitor/recent ::site_monitor::overview get_request_monitor
     GET / get_index_page_handler get_index
     GET /homepage/images/:id get_homepage_image_handler get_homepage_image
     GET /init get_ttrek_init_handler get_ttrek_init

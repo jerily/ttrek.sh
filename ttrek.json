@@ -103,15 +103,17 @@
     "ttrie": "=0.2.0",
     "ttrigrams": "=0.2.0",
     "valkey-tcl": "^1.0.3",
-    "web-static-blog": "^1.0.0",
-    "web-static-wiki": "^1.0.0",
+    "ttrek-web-blog": "=4.1.4",
+    "ttrek-web-wiki": "=5.1.3",
     "tratelimit": "^1.1.1",
-    "treqmon": "^2.3.2",
+    "ttrek-web-reqmon": "=0.4.0",
+    "ttrek-web-adapters": "^0.3.3",
     "pure-tcl-aws-s3": "^1.0.0",
     "pure-tcl-aws-sqs": "^1.0.0",
     "pure-tcl-aws-ses": "^1.0.0",
     "pure-tcl-aws-lambda": "^1.0.0",
-    "tpersist": "^0.1.8",
+    "tpersist": "^0.1.19",
+    "tsession": "^2.0.3",
     "tsession-sqlite": {
       "version": "^1.0.2",
       "if": "+local"
@@ -121,7 +123,7 @@
       "if": "-local"
     },
     "tpersist-sqlite": {
-      "version": "^0.1.8",
+      "version": "^0.1.9",
       "if": "+local"
     },
     "tpersist-postgresql": {
@@ -129,15 +131,19 @@
       "if": "-local"
     },
     "tconfig": "^1.0.2",
-    "web-core": "^0.1.0",
-    "web-user": "=1.0.0",
+    "ttrek-web-cdn": "=0.1.0",
+    "ttrek-web-components": "=0.1.21",
+    "ttrek-web-widgets": "=0.2.1",
+    "ttrek-web-i18n": "=0.2.1",
+    "ttrek-web-core": "=0.3.4",
+    "ttrek-web-user": "=3.0.11",
     "tcaptcha": "^1.0.0",
-    "web-forum": "=1.0.0",
+    "ttrek-web-forum": "=2.0.2",
     "pure-tcl-oauth2-client": "^0.1.0"
   },
   "devDependencies": {
     "trequests": "^1.3.0",
-    "twebserver": "^1.47.58",
+    "twebserver": "^1.47.62",
     "tdevops": "^0.2.5"
   }
 }

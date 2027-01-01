@@ -10,24 +10,69 @@ namespace eval ::assets {
     variable cdn_prefix {}
 }
 
-# Package browser files keep their existing paths under the configured CDN prefix.
+# Use the installed package versions for both publication and request URLs.
+proc ::assets::package_index {} {
+    variable packages
+    if {![info exists packages]} {
+        package require ttrek-web-core 0.3.4
+        set pins {}
+        foreach name {user forum blog wiki widgets components} {
+            set package ttrek-web-$name
+            dict set pins $package [package require ${package}::manifest]
+        }
+        set packages [::ttrek::web::cdn::index $pins]
+    }
+    return $packages
+}
+
+proc ::assets::context {} {
+    variable cdn_origin
+    variable delivery
+    if {$cdn_origin eq {}} {return {}}
+    if {![info exists delivery]} {
+        set mounts {ttrek-web-user /user ttrek-web-forum /forum ttrek-web-blog /blog ttrek-web-wiki /docs}
+        set urls [::ttrek::web::cdn::context {} $mounts [package_index] $cdn_origin]
+        # This distribution puts browser files under its configured prefix.
+        foreach group {routes package} {
+            dict for {key url} [dict get $urls $group] {
+                dict set urls $group $key [base_url [string range $url [string length $cdn_origin] end]]
+            }
+        }
+        dict set urls components [base_url [string range [dict get $urls components] [string length $cdn_origin] end]]
+        set delivery $urls
+    }
+    return $delivery
+}
+
 proc ::assets::package_files {} {
-    package require web-user 1.0.0
-    package require web-forum 1.0.0
     set result {}
-    foreach {path directory name type} [list \
-        /user/_assets/admin.css $::web::user::root admin.css text/css \
-        /forum/_assets/forum.css $::web::forum::root forum.css text/css \
-        /forum/_assets/editor.css $::web::forum::root editor.css text/css \
-        /forum/_assets/markdown-editor.bundle.js $::web::forum::root markdown-editor.bundle.js application/javascript] {
-        set filename [file join $directory assets $name]
-        dict set result $path [dict create filename $filename type $type immutable false]
+    dict for {package spec} [package_index] {
+        set base /v1/pkg/$package/[dict get $spec version]
+        set root [::ttrek::web::core::directory $package]
+        foreach path [dict get $spec files] {
+            dict set result $base/$path [dict create filename [file join $root $path] \
+                type [::ttrek::web::cdn::mime $path] immutable true]
+        }
+        if {$package eq "ttrek-web-components"} {
+            # Publish the editor and just the icons referenced by the account forms.
+            set bundle [::ttrek::web::components::resolve markdown-editor]
+            set urls [concat [dict get $bundle css] [dict get $bundle module]]
+            foreach icon {eye eye-off mail user-round} {
+                lappend urls [::ttrek::web::components::icon lucide/$icon]
+            }
+            foreach url $urls {
+                set name [file tail $url]
+                dict set result $base/$name [dict create component $name type [::ttrek::web::cdn::mime $name] immutable true]
+            }
+        }
     }
     return $result
 }
 
 # Apply the worker settings and initialize shared site resources.
 proc ::assets::configure {settings} {
+    variable delivery
+    unset -nocomplain delivery
     variable cdn_origin [::content_images::cdn_url $settings]
     variable cdn_prefix {}
     if {$cdn_origin ne {}} {set cdn_prefix [dict get $settings assets_prefix]}
@@ -70,7 +115,7 @@ proc ::assets::url {path} {
     variable manifest
     if {[dict exists $manifest $path]} {
         set path [dict get $manifest $path]
-    } elseif {$path ni {/favicon.ico /assets/favicon.svg /request-monitor/_assets/charts.js}} {
+    } elseif {$path ni {/favicon.ico /assets/favicon.svg}} {
         error "Asset missing from manifest: $path"
     }
     return [base_url $path]

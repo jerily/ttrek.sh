@@ -1,7 +1,5 @@
 [request_monitor]
-# This smoke test deliberately verifies Valkey, including in LOCAL mode.
-store = valkey
-history_max_events = 100000
+master_template=request-monitor-master.html.jinja
 
 [redis]
 host = localhost

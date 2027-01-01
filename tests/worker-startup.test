@@ -6,7 +6,7 @@ set root [file dirname [file dirname [file normalize [info script]]]]
 proc worker {{mode lazy} {environment LOCAL}} {
     set worker [interp create]
     $worker eval [list set auto_path $::auto_path]
-    foreach package {jinja2 web-user web-forum web-static-wiki web-static-blog treqmon web-core web-user::manifest web-user::config web-forum::manifest web-static-wiki::manifest web-static-blog::manifest treqmon::routes} {
+    foreach package {jinja2 ttrek-web-user ttrek-web-forum ttrek-web-wiki ttrek-web-blog ttrek-web-reqmon ttrek-web-core ttrek-web-user::manifest ttrek-web-user::config ttrek-web-forum::manifest ttrek-web-wiki::manifest ttrek-web-blog::manifest} {
         foreach version [package versions $package] {
             $worker eval [list package ifneeded $package $version [package ifneeded $package $version]]
         }
@@ -19,7 +19,7 @@ proc worker {{mode lazy} {environment LOCAL}} {
         source [file join $root tcl config.tcl]
         source [file join $root tcl lambda.tcl]
         set settings [dict create rootdir $root loading $loading content_database {dialect postgresql} \
-            account {display {prefix /user origin https://ttrek.sh google_enabled true email_login_enabled true} policy {db_dialect sqlite collect_names true}}]
+            account {display {prefix /user origin https://ttrek.sh enabled_flows password-login,email-login,google} policy {db_dialect sqlite collect_names true}}]
         set ::site_lambda::router [::site::prepare_worker $settings -secret_config {postgres {password private-value}}]
         proc loaded {packages} {
             set result {}
@@ -54,7 +54,7 @@ test worker-routes {all methods and conditional package routes exist before impl
         foreach {method path} {GET /user/login POST /user/login POST /user/logout GET /user/profile GET /user/google/callback POST /user/google/start GET /user/email-login GET /forum GET /forum/topic/abc POST /forum/topic/abc GET /docs/guide GET /blog/post GET /request-monitor DELETE /user/login} {
             lappend statuses [dict get [$::site::router match $method $path] statusCode]
         }
-        list $statuses [loaded {web-user web-forum web-static-wiki web-static-blog treqmon jinja2 tpersist bcrypt topenapi ttrie ttrigrams pure-tcl-aws-s3}] \
+        list $statuses [loaded {ttrek-web-user ttrek-web-forum ttrek-web-wiki ttrek-web-blog ttrek-web-reqmon jinja2 tpersist bcrypt topenapi ttrie ttrigrams pure-tcl-aws-s3}] \
             $::views::templates [dict exists [::site::config] content_connection] [string match *private-value* [::site::config]]
     }
 } -cleanup {interp delete $w} -result {{200 200 200 200 200 200 200 200 200 200 200 200 200 405} {} {} 0 0}
@@ -81,11 +81,11 @@ test worker-plan-hooks {native router and route hooks share one lazily prepared 
         proc received {mount literal request context params} {
             dict create statusCode 200 body [list $mount $literal [dict get $request visited] $context $params]
         }
-        ::web::core::register web-hooks [file join $root tests fixtures web-hooks]
+        ::ttrek::web::core::register web-hooks [file join $root tests fixtures web-hooks]
         set router [::tpathexp::router]
         try {
-            set plan [::web::core::route_plan [::web::core::manifest web-hooks] /sample {} {} {} [list ::site::defer account]]
-            ::web::core::install $router $plan
+            set plan [::ttrek::web::core::route_plan [::ttrek::web::core::manifest web-hooks] /sample {} {} {} [list ::site::defer account]]
+            ::ttrek::web::core::install $router $plan
             set before $::telemetry::connects
             set res [$router dispatch {method GET path /sample/42} {trace demo}]
             set missing [$router dispatch {method GET path /missing}]
@@ -110,7 +110,7 @@ test worker-debug {simple requests and unrelated cookies do not load account or 
         set first [request /debug]
         set second [request /debug GET {Cookie theme=dark}]
         list [dict get $first statusCode] [dict get $second statusCode] $::site::services \
-            [loaded {web-user web-forum web-static-wiki web-static-blog jinja2 tpersist}] $::views::templates
+            [loaded {ttrek-web-user ttrek-web-forum ttrek-web-wiki ttrek-web-blog jinja2 tpersist}] $::views::templates
     }
 } -cleanup {interp delete $w} -result {200 200 {} {} {}}
 
@@ -175,9 +175,9 @@ test worker-anonymous-security {anonymous monitor requests fail closed and forge
     set w [worker]
 } -body {
     $w eval {
-        set request [::accounts::monitor_enter {} {method GET path /debug headers {Cookie theme=dark} session {loggedin true id forged}}]
+        set request [::site::middleware_enter {} {method GET path /debug headers {Cookie theme=dark} session {loggedin true id forged}}]
         list [dict exists $request session] [dict get [request /request-monitor] statusCode] \
-            [loaded {web-user tpersist}] $::site::services
+            [loaded {ttrek-web-user tpersist}] $::site::services
     }
 } -cleanup {interp delete $w} -result {0 403 {} {}}
 
@@ -192,7 +192,7 @@ test worker-templates {an HTML response loads only reached templates and no acco
         list [dict get $response statusCode] [expr {$first eq [[::views::environment site] loaded]}] \
             [expr {"packages.html.jinja" in $first && "master.html.jinja" in $first}] \
             [expr {"account-master.html.jinja" in $first || "forum-master.html.jinja" in $first || "package-tracker-bar.html.jinja" in $first}] \
-            [loaded {web-user web-forum tpersist}] [dict exists [::site::config] content_connection]
+            [loaded {ttrek-web-user ttrek-web-forum tpersist}] [dict exists [::site::config] content_connection]
     }
 } -cleanup {interp delete $w} -result {400 1 1 0 {} 0}
 
@@ -203,11 +203,11 @@ test worker-eager {eager prewarms code and templates, while SQL still waits for 
     set w [worker eager]
 } -body {
     $w eval {
-        list [loaded {web-user web-forum web-static-wiki web-static-blog treqmon jinja2}] \
+        list [loaded {ttrek-web-user ttrek-web-forum ttrek-web-wiki ttrek-web-blog ttrek-web-reqmon jinja2}] \
             [expr {[llength [[::views::environment site] loaded]] > 5}] \
             [dict exists [::site::config] content_connection] $::site::services
     }
-} -cleanup {interp delete $w} -result {{web-user web-forum web-static-wiki web-static-blog treqmon jinja2} 1 0 {}}
+} -cleanup {interp delete $w} -result {{ttrek-web-user ttrek-web-forum ttrek-web-wiki ttrek-web-blog ttrek-web-reqmon jinja2} 1 0 {}}
 
 test worker-mode-parity {both modes retain identical route matching, rendered responses and HEAD behavior} -constraints sqliteSession -setup {
     set lazy [worker]; set eager [worker eager]
@@ -228,7 +228,7 @@ test worker-mode-parity {both modes retain identical route matching, rendered re
 
 testConstraint sqlite [expr {![catch {package require tpersist-sqlite}]}]
 test worker-first-docs {a real docs request initializes only wiki and caches its templates and SQL connection} -constraints sqlite -setup {
-    package require web-static-wiki
+    package require ttrek-web-wiki
     set fixture [makeDirectory lazy-docs]
     set database [file join $fixture content.sqlite3]
     set source [file join $fixture content]
@@ -238,8 +238,8 @@ test worker-first-docs {a real docs request initializes only wiki and caches its
     close $channel
     set connection [::tpersist::db_connect -dialect sqlite -database $database -autobegin false]
     try {
-        ::web::static::wiki::initdb $connection
-        ::web::static::wiki::sync [::web::static::wiki::create -connection $connection -domain ttrek.sh] $source
+        ::ttrek::web::wiki::initdb $connection
+        ::ttrek::web::wiki::sync [::ttrek::web::wiki::create -connection $connection -domain ttrek.sh] $source
     } finally {::tpersist::db_disconnect $connection}
     set w [worker]
     $w eval [list dict set ::site::settings content_database [dict create dialect sqlite database $database]]
@@ -249,19 +249,19 @@ test worker-first-docs {a real docs request initializes only wiki and caches its
         set before [$::site::router match GET /docs/guide]
         set response [request /docs/guide]
         set connection $::telemetry::connection
-        set names [[::views::environment wiki] loaded]
+        set names $::ttrek::web::wiki::templates
         set head [request /docs/guide HEAD]
         list [dict get $response statusCode] [string match {*Lazy documentation*} [dict get $response body]] \
-            [dict keys $::site::services] [loaded {web-user web-forum web-static-blog bcrypt tmfa tqrcodegen}] \
-            [expr {$connection eq $::telemetry::connection && $names eq [[::views::environment wiki] loaded]}] \
+            [dict keys $::site::services] [loaded {ttrek-web-user ttrek-web-forum ttrek-web-blog bcrypt tmfa tqrcodegen}] \
+            [expr {$connection eq $::telemetry::connection && $names eq $::ttrek::web::wiki::templates}] \
             [expr {$before eq [$::site::router match GET /docs/guide]}] [dict get $head body] \
-            [dict size $::web::static::wiki::templates]
+            [expr {[dict size $names] > 0}]
     }
 } -cleanup {
     catch {$w eval {::telemetry::close}}
     interp delete $w
     removeDirectory $fixture
-} -result {200 1 wiki {} 1 1 {} 0}
+} -result {200 1 wiki {} 1 1 {} 1}
 
 test worker-config {loading comes from the environment, defaults to lazy and rejects invalid values} -setup {
     set saved_env [array get ::env]

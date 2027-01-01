@@ -33,8 +33,7 @@ proc ::site_lambda::initialize {root} {
     set settings [dict merge [dict create rootdir $root \
         loading $loading \
         releases [::app_config::releases $config $root] \
-        content_images [::app_config::content_images $config $root] \
-        request_monitor [::app_config::request_monitor $config]] [::app_config::lambda_middleware $config]]
+        content_images [::app_config::content_images $config $root]] [::app_config::lambda_middleware $config]]
     if {[info exists ::env(TTREK_LOCAL_S3_ENDPOINT)]} {
         if {[::app_config::mode] ne "LOCAL"} {error "TTREK_LOCAL_S3_ENDPOINT requires ENV=LOCAL"}
         source [file join $root tcl local-assets.tcl]
@@ -80,6 +79,10 @@ proc ::site_lambda::handle_request {payload context} {
     # Scheduler invokes Lambda directly under IAM. API Gateway supplies an HTTP
     # envelope; request paths, headers and bodies never select this entry point.
     if {[lsort [dict keys $event]] eq {source task} && [dict get $event source] eq "ttrek.patch"} {
+        if {[dict get $event task] eq "site.setup" && [::app_config::mode] eq "PROD" &&
+                ![string match *:function:*:DEFAULT [dict getdef $context lambda-runtime-invoked-function-arn {}]]} {
+            error "site.setup requires the DEFAULT Lambda alias"
+        }
         return [::site_patch::run [dict get $event task] $context]
     }
     if {[dict exists $event version] && [dict get $event version] eq "2.0"} {

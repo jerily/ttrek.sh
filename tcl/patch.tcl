@@ -7,9 +7,10 @@
 # Private tasks invoked directly through the Lambda Invoke API. API Gateway
 # requests retain their HTTP envelope and cannot select this dispatch path.
 namespace eval ::site_patch {}
+source [file join [file dirname [info script]] key-migration.tcl]
 # Execute the selected maintenance operation with validated settings.
 proc ::site_patch::run {task context} {
-    if {$task ni {task_initdb_website task_sync_website task_publish_search task_prune_accounts task_sync_access task_migrate_user_ids task_refresh_package_tracker task_backup_website task_process_email_queue}} {error "Unknown patch task"}
+    if {$task ni {site.setup task_initdb_website task_sync_website task_publish_search task_prune_accounts task_sync_access task_migrate_user_ids task_refresh_package_tracker task_backup_website task_process_email_queue}} {error "Unknown patch task"}
     set started [clock clicks -milliseconds]
     set status error
     log patch_task_start $task
@@ -23,6 +24,11 @@ proc ::site_patch::run {task context} {
                 }
             }
             default {::site::database}
+        }
+        if {$task eq "site.setup"} {
+            set result [site.setup $context]
+            set status ok
+            return $result
         }
         set completed {}
         foreach name [::site_patch::$task $context] {lappend completed [list S $name]}
@@ -45,75 +51,132 @@ proc ::site_patch::log {event task {status {}} {elapsed 0}} {
     puts stderr [::tjson::typed_to_json [list M $fields]]
 }
 
-# Schema providers must preserve existing tables and rows on every invocation.
-# Account data migrations are invoked separately from schema initialization.
-# Importing or replacing website content belongs only to task_sync_website.
+# The schema transaction is the only setup stage that holds the DDL lock.
+# No user ID conversions, imports or remote calls belong in this transaction.
 proc ::site_patch::task_initdb_website {context} {
-    set initialized {}
-    ::tpersist::db_transaction $::telemetry::connection {
-        package require web-static-wiki 1.0.0
-        package require web-static-blog 1.0.0
-        ::telemetry::initdb
-        lappend initialized ::telemetry::initdb
-        # Requiring tpersist during connection setup indexes the runtime's
-        # installed Tcl packages. Explicit providers avoid invoking unrelated
-        # development tools with separate databases.
-        foreach {package command} {
-            web-static-wiki ::web::static::wiki::initdb
-            web-static-blog ::web::static::blog::initdb
-            web-user        ::web::user::initdb
-            web-forum       ::web::forum::initdb
-            web-wiki        ::web::wiki::initdb
-            web-blog        ::web::blog::initdb
-        } {
-            if {![llength [package versions $package]]} continue
-            # An installed but broken provider must fail the task, not be skipped.
-            package require $package
-            set args [list $::telemetry::connection]
-            if {$package eq "web-user"} {
-                set policy [dict get [::site::config] account policy]
-                ::app_config::load_session_backend $policy
-                lappend args $policy
+    set db $::telemetry::connection
+    set policy [dict get [::site::config] account policy]
+    ::app_config::load_session_backend $policy
+    foreach package {ttrek-web-user ttrek-web-forum ttrek-web-wiki ttrek-web-blog} {package require $package}
+    set dialect [::tpersist::db_dialect $db]
+    # SQLite requires changing enforcement outside the transaction when
+    # rebuilding referenced tables. The migration checks all links before commit.
+    set restoreFK [expr {$dialect eq "sqlite" &&
+        [dict get [lindex [::tpersist::_raw $db {PRAGMA foreign_keys}] 0] foreign_keys]}]
+    if {$restoreFK} {::tpersist::_raw $db {PRAGMA foreign_keys = OFF}}
+    try {
+        ::telemetry::transaction {
+            if {$dialect eq "postgresql"} {
+                ::tpersist::_raw $db {SET LOCAL lock_timeout='2s'}
+                ::tpersist::_raw $db {SELECT pg_advisory_xact_lock(749370022)}
             }
-            $command {*}$args
-            lappend initialized $command
-        }
+            ::site_keys::migrate $db $dialect
+            ::telemetry::initdb
+            ::ttrek::web::user::initdb $db $policy
+            ::ttrek::web::forum::initdb $db
+            ::ttrek::web::wiki::initdb $db
+            ::ttrek::web::blog::initdb $db
+            if {$dialect eq "sqlite" && [llength [::tpersist::_raw $db {PRAGMA foreign_key_check}]]} {
+                error "Foreign key check failed after website schema setup"
+            }
+        } true
+    } finally {
+        if {$restoreFK} {::tpersist::_raw $db {PRAGMA foreign_keys = ON}}
     }
-    return $initialized
+    return {::telemetry::initdb ::ttrek::web::user::initdb ::ttrek::web::forum::initdb ::ttrek::web::wiki::initdb ::ttrek::web::blog::initdb}
 }
 
-# Import website content and registry metadata in one transaction.
+# Log stage names and timings, never credentials, messages or row data.
+proc ::site_patch::step {name script {task site.setup}} {
+    upvar 1 steps steps
+    set started [clock milliseconds]
+    set status ok
+    try {
+        uplevel 1 $script
+    } on error {message options} {
+        set status failed
+        return -options $options $message
+    } finally {
+        set elapsed [expr {[clock milliseconds] - $started}]
+        log patch_stage $task.$name $status $elapsed
+        dict set steps $name [list M [dict create status [list S $status] duration_ms [list N $elapsed]]]
+    }
+}
+
+proc ::site_patch::site.setup {context} {
+    set steps {}
+    set result [dict create ok {BOOL 1} task {S site.setup}]
+    step schema {task_initdb_website $context}
+    step access {
+        ::accounts::ensure
+        set counts [::accounts::sync_access]
+        dict set result access [list M [dict map {key count} $counts {list N $count}]]
+    }
+    step cdn {
+        set images [dict get [::site::config] content_images]
+        if {[::app_config::mode] eq "PROD" && [dict getdef $images cloudfront_enabled false]} {
+            set files [::assets::package_files]
+            set uploaded [::browser_assets::publish $files $images]
+            dict set result cdn [list M [dict create uploaded [list N $uploaded] reused [list N [expr {[dict size $files]-$uploaded}]]]]
+        } else {
+            dict set result cdn {M {delivery {S bundled}}}
+        }
+    }
+    set counts [sync_website steps]
+    dict set result content [list M [dict map {kind values} $counts {
+        list M [dict map {key count} $values {list N $count}]
+    }]]
+    step tracker {dict set result tracker [list S [task_refresh_package_tracker $context]]}
+    dict set result steps [list M $steps]
+    ::tjson::typed_to_json [list M $result]
+}
+
 proc ::site_patch::task_sync_website {context} {
+    sync_website
+    return {wiki blog registry}
+}
+
+# Prepare remote inputs before acquiring the search lock. The package syncs,
+# registry and search snapshot still publish as one atomic database change.
+proc ::site_patch::sync_website {{stepsVar {}}} {
+    if {$stepsVar ne {}} {
+        upvar 1 $stepsVar steps
+        set task site.setup
+    } else {
+        set task task_sync_website
+    }
     set settings [::site::config]
     set root [dict get $settings rootdir]
     set images [dict get $settings content_images]
-    set production [expr {[::app_config::mode] eq "PROD"}]
     set stores [::content_images::database_stores $::telemetry::connection $images]
     package require tgit2 0.1.0
-    set registry [file tempdir]
+    set work [file tempdir]
+    set registry [file join $work registry]
     try {
-        ::tgit2::clone -depth 1 https://github.com/jerily/ttrek-registry.git $registry
-        if {![llength [glob -nocomplain -directory $registry -types f */*/ttrek.json]]} {
-            error "The public registry contains no recipes"
-        }
-        ::telemetry::transaction {
-            ::telemetry::lock_search_snapshot
-            if {$production} {set collections [::content_images::archive_items $root $images]}
-            foreach {kind directory} {wiki docs blog blog} {
-                if {$production} {
-                    ::web::static::${kind}::sync_prepared [dict get $stores $kind] [dict get $collections $kind]
-                } else {
-                    # LOCAL retains package sync for its disposable S3 mock.
-                    ::web::static::${kind}::sync [dict get $stores $kind] [file join $root content $directory]
-                }
+        step content {
+            if {[::app_config::mode] eq "PROD"} {
+                ::content_images::archive_items $root $images $work
+            } else {
+                ::content_images::stage $root $images $work
             }
-            ::telemetry::sync_registry_metadata $registry
-            ::telemetry::publish_search_snapshot
-        }
-    } finally {
-        file delete -force $registry
-    }
-    return {wiki blog registry}
+        } $task
+        step registry {
+            file mkdir $registry
+            ::tgit2::clone -depth 1 https://github.com/jerily/ttrek-registry.git $registry
+            if {![llength [glob -nocomplain -directory $registry -types f */*/ttrek.json]]} {
+                error "The public registry contains no recipes"
+            }
+            ::telemetry::transaction {
+                ::telemetry::lock_search_snapshot
+                foreach {kind directory} {wiki docs blog blog} {
+                    dict set counts $kind [::ttrek::web::${kind}::sync [dict get $stores $kind] [file join $work $directory]]
+                }
+                ::telemetry::sync_registry_metadata $registry
+                ::telemetry::publish_search_snapshot
+            }
+        } $task
+        return $counts
+    } finally {file delete -force $work}
 }
 
 # Publish database edits or restored metadata without reimporting recipe files.

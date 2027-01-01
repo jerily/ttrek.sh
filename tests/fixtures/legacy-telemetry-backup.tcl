@@ -32,9 +32,14 @@ proc ::legacy_backup::backup {db path deadline} {
                     set values {}
                     dict for {column spec} [dict get $definition columns] {
                         set value [dict get $row $column]
-                        switch -- [dict get $spec type] {
+                        set type [dict get $spec type]
+                        if {$column eq "hash" && $table in {environments environment_keys}} {
+                            set type binary
+                            set value [binary decode hex $value]
+                        }
+                        switch -- $type {
                             binary {set value [list S [binary encode base64 -maxlen 0 $value]]}
-                            text {set value [list S $value]}
+                            text - varchar {set value [list S $value]}
                             default {set value [list N $value]}
                         }
                         dict set values $column $value

@@ -18,7 +18,7 @@ declares the flag; its value is stored in `ttrek-venv/ttrek-manifest.json`.
 Documentation lives in `content/docs/`; dated blog posts live in `content/blog/`.
 URLs follow the filenames without `.md`; headings only control display titles.
 Keep existing filenames when editing content to preserve links.
-The public packages `web-static-wiki` and `web-static-blog` serve database content
+The public packages `ttrek-web-wiki` and `ttrek-web-blog` serve database content
 without browser write routes. Blog filenames use `YYYY-MM-DD-title.md`.
 
 ### Homepage carousel
@@ -72,14 +72,10 @@ files; it does not read changes from your checkout.
 
 Open **Account → Admin dashboard → Request Monitor** to visit `/request-monitor`. Its shared site
 layout is selected by `[request_monitor] master_template` in the INI configuration,
-defaulting to `request-monitor-master.html.jinja` in `www/`. Custom monitor masters
-provide a `body` block and load the chart assets, as the default bridge does.
-The `treqmon` package mounts the page and serves its chart script. Monitoring
-always uses Valkey with the `[redis]` port, credentials and TLS options.
-`[request_monitor] store` may be omitted or set to `valkey`; remove any old
-`store=memory` setting. LOCAL mode restricts the connection to localhost.
-`history_max_events` sets the retained event limit. The direct server's rate
-limiter still uses the configured Valkey connection independently of monitoring.
+defaulting to `request-monitor-master.html.jinja` in `www/`. A custom master receives the
+`overview` fragment from `reqmon/overview`. The shared widget shows average
+response times and up to 100 recent completions. It uses the local Valkey
+connection in `[redis]`. Parameter and body capture are disabled.
 
 ## Package and run the local services
 
@@ -107,9 +103,9 @@ In another terminal, initialize the database and synchronize the website:
 ttrek run -script bootstrap-local
 ```
 
-This runs the private `task_initdb_website`, `task_sync_access`,
-`task_sync_website`, and `task_refresh_package_tracker` tasks in that order through
-the mock Lambda Invoke API. Access sync applies the configured
+This invokes the private `site.setup` task once through the mock Lambda API.
+It initializes the schema, syncs access, selects bundled assets, imports
+content and the registry, and refreshes the tracker. Access sync applies the configured
 [groups and permissions](forum.md). Content sync imports docs, blog posts and registry metadata,
 uploads missing content images, and publishes the search indexes. Initialization
 preserves existing rows. Search returns 503 until a snapshot has been published.

@@ -29,21 +29,21 @@ proc send {router method path {ip 127.0.0.1}} {
 
 # Exercise package handler classification with representative mounted routes.
 # The handlers avoid database work. Matching and all rate-limit hooks run normally.
-namespace eval ::web::user {}
-namespace eval ::web::forum {}
-foreach command {::web::user::login ::web::user::register ::web::user::verify ::web::user::reset ::web::user::two_factor ::web::forum::new ::web::forum::topic ::web::forum::moderate} {
+namespace eval ::ttrek::web::user {}
+namespace eval ::ttrek::web::forum {}
+foreach command {::ttrek::web::user::login ::ttrek::web::user::register ::ttrek::web::user::verify ::ttrek::web::user::reset ::ttrek::web::user::two_factor ::ttrek::web::forum::new ::ttrek::web::forum::topic ::ttrek::web::forum::moderate} {
     proc $command {args} {dict create statusCode 200 headers {} body ok}
 }
 set router [::tpathexp::router]
 ::tratelimit::mount $router
 $router add_middleware -enter_proc [list ::site::sensitive_enter $router]
 foreach action {login register verify reset} {
-    $router add {GET POST} /user/$action ::web::user::$action -strict true
+    $router add {GET POST} /user/$action ::ttrek::web::user::$action -strict true
 }
-$router add {GET POST} /user/two-factor ::web::user::two_factor -strict true
-$router add {GET POST} /forum/new ::web::forum::new -strict true
-$router add {GET POST} /forum/topic/:id ::web::forum::topic -strict true
-$router add {GET POST} /forum/moderate/:kind/:id/:action ::web::forum::moderate -strict true
+$router add {GET POST} /user/two-factor ::ttrek::web::user::two_factor -strict true
+$router add {GET POST} /forum/new ::ttrek::web::forum::new -strict true
+$router add {GET POST} /forum/topic/:id ::ttrek::web::forum::topic -strict true
+$router add {GET POST} /forum/moderate/:kind/:id/:action ::ttrek::web::forum::moderate -strict true
 foreach {path name} {/search get_search_page /registry/search get_search /registry/autocomplete get_autocomplete} {
     $router add GET $path ok -strict true -enter_proc [list ::tratelimit::middleware::enter_route $name]
 }

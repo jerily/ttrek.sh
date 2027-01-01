@@ -10,7 +10,7 @@ set root [file dirname [file dirname [file normalize [info script]]]]
 if {[llength $argv] != 1} {error "Usage: lambda-package.tcl ARCHIVE"}
 set archive [file normalize [lindex $argv 0]]
 set ::env(ENV) PROD
-package require web-static-wiki 1.0.0
+package require ttrek-web-wiki 5.1.3
 
 # Provide the read bytes test fixture.
 proc read_bytes {path} {
@@ -20,9 +20,12 @@ proc read_bytes {path} {
 
 set mount [zipfs mount $archive /ttrek-lambda-package-test]
 try {
+    if {![file isfile [file join $mount local share ttrek-web-components manifest.json]]} {
+        error "Missing packaged component catalog"
+    }
     # Local dependencies must never enter the production ZIP.
     foreach library {lib lib64} {
-        foreach pattern {sqlite* libsqlite* tdbcsqlite* tsession-sqlite* mock-*-app*} {
+        foreach pattern {sqlite* libsqlite* tdbcsqlite* tpersist-sqlite* tsession-sqlite* mock-*-app*} {
             if {[llength [glob -nocomplain -directory [file join $mount local $library] $pattern]]} {
                 error "Local dependency in production ZIP: $library/$pattern"
             }

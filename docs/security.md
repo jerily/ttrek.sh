@@ -34,7 +34,7 @@ supplies trusted layouts. Local launchers bind mocks to loopback and keep host
 secrets out of packages.
 
 Template lookup is restricted to the dictionary loaded from the application's
-`www` directory and treqmon's installed templates. jinja2-tcl never evaluates Tcl from templates. Contexts retain
+`www` directory and installed package templates. jinja2-tcl never evaluates Tcl from templates. Contexts retain
 JSON types, ordinary output is escaped, and chart JSON is escaped into HTML data
 attributes before JavaScript parses it; it is never inserted as executable script.
 
@@ -43,8 +43,9 @@ tconfig encrypts them before packaging; Lambda decrypts through the regional KMS
 API over verified HTTPS through NAT. Generated production files, local INI files and ZIP artifacts are ignored
 by Git. No ACM private key is exported or stored in the repository.
 
-The admin dashboard checks `admin_dashboard.manage`. The request monitor and user
-directory check `request_monitor.view` and `users.manage` respectively on direct requests.
+The admin dashboard checks `admin_dashboard.manage`. The request monitor
+requires `request_monitor.view` on both URLs. The dashboard renders the
+`user/manage_accounts` widget only for accounts with `users.manage`.
 
 ## Pending
 

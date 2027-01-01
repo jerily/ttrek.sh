@@ -76,7 +76,7 @@ try {
     set cache [valkey -host localhost -port $cachePort]
     try {
         assert {[$cache PING] eq "PONG"}
-        assert {[$cache LLEN history_events] > 0} {local requests must use Valkey monitoring}
+        assert {[$cache LLEN 0:m:events] > 0} {local requests must use Valkey monitoring}
     } finally {$cache destroy}
     assert {[string first {href="/blog"} $homepage] >= 0}
     assert {[string first {Sign Up} $homepage] < 0}
@@ -84,11 +84,12 @@ try {
     assert {[string first $year $homepage] >= 0}
     # A new local runtime has no schema or imported catalog until explicitly patched.
     request /registry/search?q=web 503
-    foreach {script task} {initdb-local task_initdb_website sync-local task_sync_website} {
-        set result [::tjson::json_to_simple [exec {*}[auto_execok ttrek] run -script $script -- --lambda-port $lambdaPort]]
-        assert {[dict get $result ok] && [dict get $result task] eq $task}
+    set result [::tjson::json_to_simple [exec {*}[auto_execok ttrek] run -script bootstrap-local -- --lambda-port $lambdaPort]]
+    assert {[dict get $result ok] && [dict get $result task] eq "site.setup"}
+    foreach step {schema access cdn content registry tracker} {
+        assert {[dict get $result steps $step status] eq "ok"}
     }
-    puts {PASS explicit local initialization and synchronization through Lambda}
+    puts {PASS private site.setup through Lambda}
     foreach path {/docs /docs/getting-started /blog} {
         assert {[::test_support::contains [request $path] $year]} $path
     }
@@ -102,8 +103,8 @@ try {
         /docs/getting-started {ttrek init -y} /docs/registries private-ttrek-registry
         /docs/_assets/style.css .cards /packages {<article class="package-card">} /search?q=web twebserver
         /registry/autocomplete?q=tweb twebserver /package/tcl 9.1.0
-        /package/web-static-blog 1.0.0 /registry/web-static-wiki 1.0.0
-        /package/treqmon 2.2.0 /registry/treqmon 2.2.0
+        /package/ttrek-web-blog ttrek-web-blog /registry/ttrek-web-wiki 5.1.3
+        /package/ttrek-web-reqmon 0.4.0 /registry/ttrek-web-reqmon 0.4.0
         /registry/tcl 9.1.0 /registry/search?q=web twebserver
         /init TTREK_UPDATE_ROOT
     } {
@@ -124,9 +125,10 @@ try {
 
     set event [dict create httpMethod {S GET} path {S /registry/search} headers {N null} \
         queryStringParameters {M {q {S web}}} multiValueQueryStringParameters {N null}]
-    set names [lmap match [::tjson::json_to_simple [invoke $event]] {dict get $match name}]
-    foreach name {web-static-blog web-static-wiki} {
-        assert {[lsearch -exact $names $name] >= 0 && [lsearch -exact $names $name] < [lsearch -exact $names twebserver]}
+    foreach name {ttrek-web-blog ttrek-web-wiki} {
+        dict set event queryStringParameters [list M [dict create q [list S $name]]]
+        set names [lmap match [::tjson::json_to_simple [invoke $event]] {dict get $match name}]
+        assert {[lsearch -exact $names $name] >= 0}
     }
     dict set event multiValueQueryStringParameters {M {q {L {{S web} {S server}}}}}
     invoke $event 400

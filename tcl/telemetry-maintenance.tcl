@@ -33,7 +33,7 @@ proc ::telemetry_maintenance::check_deadline {deadline} {
 # tpersist connection owns the consistent export snapshot.
 proc ::telemetry_maintenance::backup {settings path deadline args} {
     set settings [::private_config::password $settings {*}$args]
-    package require tpersist 0.1.7
+    package require tpersist 0.1.19
     set startup {}
     if {[dict exists $settings options]} {set startup [dict get $settings options]}
     dict set settings options "$startup -c statement_timeout=20000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=60000"
@@ -151,7 +151,13 @@ proc ::telemetry_maintenance::restore {db path} {
             dict for {column spec} $columns {
                 set value [dict get $row $column]
                 set type [dict get $spec type]
-                if {$type eq "binary"} {set value [binary decode base64 -strict $value]}
+                # Version 1 stored both environment hashes as base64 of the raw bytes.
+                if {$column eq "hash" && $table in {environments environment_keys}} {
+                    set bytes [binary decode base64 -strict $value]
+                    if {[string length $bytes] != 32} {error "Invalid telemetry environment hash"}
+                    set value [binary encode hex $bytes]
+                }
+                if {$type eq "varchar"} {set type text}
                 dict set values $column [::tpersist::db_value $value -type $type]
             }
             set query [::tpersist::db_values [::tpersist::db_insert $table] $values -expressions]

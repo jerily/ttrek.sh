@@ -104,7 +104,7 @@ release archive and downloads jinja2-tcl from its GitHub repository. It builds
 upstream cJSON separately and links it statically into the template extension;
 tjson's private cJSON implementation is not used by jinja2-tcl. The interpreter
 is `build/install/bin/tclsh9.1`; no sibling repository is needed. The bootstrap
-uses the tjson 1.0.30, tpersist 0.1.7, and twebserver 1.47.54 release tags.
+uses the tjson 1.0.30, tpersist 0.1.19, and twebserver 1.47.54 release tags.
 
 The site selects `tsession-sqlite` for local development and `tsession-postgres`
 for production. The AWS clients use `pure-tcl-aws-*` 1.0.0 with `trequests` 1.3.0, `thashlib` 0.1.0
@@ -115,7 +115,7 @@ transitive registry dependencies.
 `tink-tcl` 20240704.0.1 with Tcl stubs. Tink and RapidJSON patches live in
 `devops/patches/tink-cc-2.1.1/`. Completed installs are reused. Set `TTREK_MAKE_THREADS`
 to control parallelism (default: 4). Its final package check now also expects the
-static content and mock packages; use the [ttrek installation](#install-dependencies)
+web and mock packages; use the [ttrek installation](#install-dependencies)
 for the complete site.
 
 Configure the Valkey service and `etc/config.ini` before running the application.

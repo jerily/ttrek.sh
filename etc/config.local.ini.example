@@ -9,9 +9,7 @@ window_millis=10000
 limit=100
 
 [request_monitor]
-store=valkey
 master_template=request-monitor-master.html.jinja
-history_max_events=10000
 
 [releases]
 version=2.2.0
@@ -57,11 +55,11 @@ persistent_session_ttl=2592000
 collect_names=true
 collect_display_name=false
 collect_username=false
-email_verification_required=true
 verification_emails_enabled=true
 origin=http://localhost:8080
 email_enabled=true
-email_login_enabled=true
+enabled_flows=password-login,email-login
+default_flow=password-login
 # Sign in after the registration email code is verified when email login is enabled.
 login_after_email_verification=true
 # Development keys are generated once in the local data directory.

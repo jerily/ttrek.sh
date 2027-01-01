@@ -10,8 +10,9 @@
           "auto_increment": true
         },
         "hash": {
-          "type": "binary",
-          "not_null": true
+          "type": "varchar",
+          "not_null": true,
+          "length": 64
         },
         "description": {
           "type": "text",
@@ -32,9 +33,10 @@
           "auto_increment": true
         },
         "hash": {
-          "type": "binary",
+          "type": "varchar",
           "unique": true,
-          "not_null": true
+          "not_null": true,
+          "length": 64
         },
         "touched": {
           "type": "bigint",
@@ -51,9 +53,10 @@
           "auto_increment": true
         },
         "name": {
-          "type": "text",
+          "type": "varchar",
           "unique": true,
-          "not_null": true
+          "not_null": true,
+          "length": 255
         }
       }
     },
@@ -70,8 +73,9 @@
           "not_null": true
         },
         "version": {
-          "type": "text",
-          "not_null": true
+          "type": "varchar",
+          "not_null": true,
+          "length": 255
         }
       },
       "unique": [
@@ -101,12 +105,14 @@
           "auto_increment": true
         },
         "os": {
-          "type": "text",
-          "not_null": true
+          "type": "varchar",
+          "not_null": true,
+          "length": 255
         },
         "arch": {
-          "type": "text",
-          "not_null": true
+          "type": "varchar",
+          "not_null": true,
+          "length": 255
         }
       },
       "unique": [

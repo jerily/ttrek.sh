@@ -54,7 +54,7 @@ proc download {name when {identity 1} {version 1.0.0}} {
     sql {INSERT INTO req_reg_get_pkg_spec (timestamp,env_id,pkg_id,platform_id)
         SELECT :stamp, e.env_id, :pkg_id, :platform_id FROM environments e
         WHERE e.hash = :hash AND e.description = 'fixture'} \
-        [dict create stamp $when pkg_id $pkg_id platform_id $platform_id hash [binary decode hex $hash]]
+        [dict create stamp $when pkg_id $pkg_id platform_id $platform_id hash $hash]
 }
 proc names {snapshot category} {lmap row [dict get $snapshot rankings $category] {dict get $row name}}
 

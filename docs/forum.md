@@ -1,6 +1,6 @@
 # Forum and access configuration
 
-The site mounts `web-forum` at `/forum`, using the same `web-user` account store
+The site mounts `ttrek-web-forum` at `/forum`, using the same `ttrek-web-user` account store
 and SQL connection as `/user`. The navigation's Forum link leads there; the logo
 still leads to the homepage. Discussion authors link to public forum profiles.
 
@@ -27,14 +27,10 @@ are independent switches, both false by default. Account CAPTCHA settings
 control challenge length, lifetime and attempt limits. Newest topics is the
 default order; readers can choose latest public activity. All lists paginate.
 
-Apply schema through the existing private `task_initdb_website` operation.
-Group membership and permission changes are separate: deploy the configuration,
-then invoke **`task_sync_access`**. Worker startup and HTTP requests do not sync
-access or create schema. The same task is available in the CodeBuild patch
-project's `PATCH_TASK` selection.
-
-The `bootstrap-local` script runs schema initialization, access sync, content
-sync and tracker refresh in that order. To apply access separately in the local
+Use `site.setup` for schema initialization, group membership and permission
+sync, assets, content, registry and tracker refresh. The local
+`bootstrap-local` script invokes the same task. Startup and HTTP requests
+do not modify schema or synchronize grants. To apply access separately in the local
 Lambda stack:
 
 ```sh

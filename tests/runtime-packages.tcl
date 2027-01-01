@@ -12,8 +12,8 @@ if {![llength $packages]} {
     set packages {
         twebserver topenapi jinja2 tjson ttrie ttrigrams valkey tink
         thashlib pure-tcl-oauth2-core pure-tcl-oauth2-client pure-tcl-aws-s3 pure-tcl-aws-kms pure-tcl-aws-ssm tconfig::decrypt tconfig::encrypt
-        tratelimit treqmon web-core web-user web-forum tcaptcha tclgd pure-tcl-aws-ses pure-tcl-aws-sqs pure-tcl-aws-lambda
-        web-static-wiki web-static-blog tgit2 tpersist tpathexp cmark_gfm
+        tratelimit ttrek-web-reqmon ttrek-web-adapters ttrek-web-core ttrek-web-user ttrek-web-forum tcaptcha tclgd pure-tcl-aws-ses pure-tcl-aws-sqs pure-tcl-aws-lambda
+        ttrek-web-widgets ttrek-web-cdn ttrek-web-components ttrek-web-i18n ttrek-web-wiki ttrek-web-blog tgit2 tpersist tpathexp cmark_gfm
         trequests
     }
     if {$production} {
@@ -33,7 +33,7 @@ foreach name $packages {
             }
             tink {package require tink 20240704.0.3}
             tjson {package require tjson 1.0.30}
-            tpersist {package require tpersist 0.1.8}
+            tpersist {package require tpersist 0.1.19}
             jinja2 {package require jinja2 0.2.0}
             thashlib {package require thashlib 0.1.1}
             topenapi {package require topenapi 0.2.0}
@@ -41,16 +41,16 @@ foreach name $packages {
             ttrigrams {package require ttrigrams 0.2.0}
             trequests {package require trequests 1.3.0}
             tdom {package require tdom 0.9.6}
-            treqmon {package require treqmon 2.3.2}
+            ttrek-web-reqmon {package require $name 0.4.0}
             tratelimit {package require tratelimit 1.1.0}
             tpathexp {package require tpathexp 1.2.0}
             pure-tcl-aws-s3 {package require pure-tcl-aws-s3 1.0.0}
             pure-tcl-aws-kms - pure-tcl-aws-ssm - pure-tcl-aws-ses - pure-tcl-aws-sqs - pure-tcl-aws-lambda {package require $name 1.0.0}
-            web-static-wiki {package require $name 1.0.0}
-            web-static-blog {package require $name 1.0.0}
-            web-core {package require $name 0.1.0}
-            web-user {package require $name 1.0.0}
-            web-forum {package require $name 1.0.0}
+            ttrek-web-wiki {package require $name 5.1.3}
+            ttrek-web-blog {package require $name 4.1.4}
+            ttrek-web-core {package require $name 0.3.4}
+            ttrek-web-user {package require $name 3.0.11}
+            ttrek-web-forum {package require $name 2.0.2}
             tcaptcha {package require $name 1.0.0}
             tconfig::decrypt - tconfig::encrypt {package require $name 1.0.2}
             default {package require $name}

@@ -1,6 +1,9 @@
 {% extends 'master.html.jinja' %}
 {% block home_selected %}{% endblock %}
 {% block blog_selected %} pure-menu-selected{% endblock %}
+{% block styles %}
+{% include "page-assets.jinja" %}
+{% endblock %}
 {% block content %}
 <main class="site-main documentation blog-content">
     {% block body %}{% endblock %}

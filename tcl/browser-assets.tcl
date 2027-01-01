@@ -37,14 +37,15 @@ proc ::browser_assets::inventory {root} {
     dict for {original path} $::assets::manifest {
         if {![dict exists $inventory $path]} {error "Missing browser asset: $path"}
     }
-    package require treqmon 2.1.0
-    dict set inventory /request-monitor/_assets/charts.js [dict create \
-        filename [file join $::treqmon::view::asset_dir charts.js] type application/javascript immutable false]
     dict for {original asset} [::assets::package_files] {
         dict set inventory $original $asset
     }
     # Validate all fixed files before any S3 operation as well.
     dict for {path asset} $inventory {
+        if {[dict exists $asset component]} {
+            ::ttrek::web::components::asset [dict get $asset component]
+            continue
+        }
         set filename [dict get $asset filename]
         if {![file isfile $filename] || [file type $filename] eq "link" || ![file readable $filename]} {
             error "Missing or unreadable browser asset: $path"
@@ -58,6 +59,10 @@ proc ::browser_assets::upload {root settings} {
     if {![dict get $settings cloudfront_enabled]} {return 0}
     if {[dict get $settings bucket] eq {}} {error "Browser asset uploads require content_images.bucket"}
     set inventory [inventory $root]
+    return [publish $inventory $settings]
+}
+
+proc ::browser_assets::publish {inventory settings} {
     # Uploads do not require the runtime distribution URL imported by SAM.
     set options [::content_images::options [dict replace $settings cloudfront_enabled false] wiki 0]
     set client [dict get $options -s3 client]
@@ -67,7 +72,18 @@ proc ::browser_assets::upload {root settings} {
     dict for {path asset} $inventory {
         set key $prefix$path
         if {[dict get $asset immutable] && $key in [$client ls $bucket $key]} {continue}
-        $client put $bucket $key [dict get $asset filename] [dict get $asset type]
+        if {[dict exists $asset component]} {
+            set component [::ttrek::web::components::asset [dict get $asset component]]
+            set channel [file tempfile filename]
+            try {
+                chan configure $channel -translation binary
+                puts -nonewline $channel [dict get $component body]
+                close $channel
+                $client put $bucket $key $filename [dict get $asset type]
+            } finally {catch {close $channel}; file delete $filename}
+        } else {
+            $client put $bucket $key [dict get $asset filename] [dict get $asset type]
+        }
         incr uploaded
     }
     return $uploaded

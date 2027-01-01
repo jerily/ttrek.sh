@@ -59,8 +59,8 @@ in-memory monitor. `homepage.test` checks three package-owned metadata queries.
 `package-tracker.test` verifies one batched hash write and atomic publication.
 These counts are fixture measurements, not production latency estimates.
 
-This optimization requires tpersist 0.1.6, web-user 0.7.3, web-static-wiki 0.1.13
-and web-static-blog 0.1.12. Resolve the site's updated dependency manifest from their published registry recipes.
+Use the versions in `ttrek.json`. Check the blog URL upgrade against 4.1.3
+and run the storage package's JSONL tests for SQLite and PostgreSQL.
 
 `tests/runtime-packages.tcl` loads runtime and development packages without starting services.
 `tests/test_lambda_versions.py` uses fake AWS responses to verify version retention,
@@ -103,9 +103,9 @@ a fixture registry, without contacting AWS or upstream servers.
 The rendering tests validate all templates and exercise the real request handlers and
 renderer with isolated service fixtures, including empty collections, dependency
 conditions, version ordering and HTML/URL escaping. `tests/static-content.test`
-exercises the package-mounted monitor, shared layout, configured master and asset
-routes. Chart data and monitor routing internals are tested in treqmon itself. They do
-not connect to Valkey, AWS or the telemetry database. CI runs them before packaging.
+exercises the shared monitor widget, site layout, configured master and assets
+using an isolated cache. `tests/lambda-valkey.tcl` verifies shared history
+across two Lambda workers.
 
 `npm test` checks deterministic asset fingerprints, byte preservation, manifest
 updates, combined bundle startup and retained older files after rebuilds. `tests/static-content.test` also

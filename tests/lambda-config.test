@@ -87,9 +87,9 @@ test lambda-config-4 {Local mode ignores bundled production config and uses the 
     set ::env(TTREK_LOCAL_CONFIG) [file join $root etc config.local.ini]
     ::tconfig::write_config {ratelimit {limit 2 window_millis 1000} redis {port 6379 ssl false}} $::env(TTREK_LOCAL_CONFIG)
     set settings [::app_config::lambda_middleware [::app_config::lambda_config $root]]
-    list [dict keys [dict get $settings tratelimit store]] [dict keys [dict get $settings treqmon store]] \
+    list [dict keys [dict get $settings tratelimit store]] [dict keys [dict get $settings request_monitor]] \
         [dict get $settings tratelimit global_limits by_ip limit]
-} -result {localstore valkeystore 2}
+} -result {localstore master_template 2}
 
 test lambda-config-missing-redis {Local launchers reject a missing redis section before starting services} -body {
     set ::env(TTREK_LOCAL_CONFIG) [file join $root etc config.local.ini]
@@ -107,7 +107,7 @@ test lambda-config-5 {Production requires authenticated TLS for both shared stor
     set ::env(ENV) PROD
     set settings [::app_config::lambda_middleware {redis {host cache.example port 6379 password dummy ssl false}}]
     set rate [dict get $settings tratelimit store valkeystore]
-    set monitor [dict get $settings treqmon store valkeystore]
+    set monitor [dict get [::app_config::package_tracker {redis {host cache.example port 6379 password dummy ssl false}}] valkey]
     list [dict get $rate ssl] [dict get $monitor ssl] [dict get $rate host] [dict get $monitor host]
 } -result {true true cache.example cache.example}
 
@@ -143,39 +143,23 @@ test lambda-config-8 {Monitor layout comes from the selected INI with a shared-s
         [dict get [::app_config::request_monitor {}] master_template]
 } -result {custom-master.html.jinja request-monitor-master.html.jinja}
 
-test lambda-config-9 {Local monitoring defaults to Valkey and honors history limits} -body {
-    set ::env(ENV) LOCAL
-    set settings [dict get [::app_config::monitor_store {request_monitor {history_max_events 42} \
-        redis {port 6381 ssl false}}] valkeystore]
-    list [dict get $settings host] [dict get $settings port] [dict get $settings history_max_events]
-} -result {localhost 6381 42}
-
-test lambda-config-10 {An explicit local Valkey monitor receives INI connection details} -body {
-    set ::env(ENV) LOCAL
-    set store [::app_config::monitor_store {request_monitor {store valkey history_max_events 37} \
-        redis {host localhost port 6380 ssl true username monitor password test ssl_ca_file ca.pem timeout 1234}}]
-    set settings [dict get $store valkeystore]
-    list [dict get $settings host] [dict get $settings port] [dict get $settings ssl] \
-        [dict get $settings username] [dict get $settings password] [dict get $settings ssl_ca_file] \
-        [dict get $settings timeout] [dict get $settings history_max_events]
-} -result {localhost 6380 true monitor test ca.pem 1234 37}
+test lambda-config-monitor {obsolete chart settings do not enable capture or alter the widget retention limit} -body {
+    ::app_config::request_monitor {request_monitor {history_max_events 42 capture_params true capture_bodies true}}
+} -result {master_template request-monitor-master.html.jinja}
 
 test lambda-config-11 {Invalid monitor store selection fails during configuration} -body {
-    ::app_config::monitor_store {request_monitor {store unknown}}
+    ::app_config::request_monitor {request_monitor {store unknown}}
 } -returnCodes error -result {request_monitor.store must be valkey}
 
 test lambda-config-memory {The removed memory monitor is rejected explicitly} -body {
-    ::app_config::monitor_store {request_monitor {store memory}}
+    ::app_config::request_monitor {request_monitor {store memory}}
 } -returnCodes error -result {request_monitor.store must be valkey}
 
-test lambda-config-12 {Invalid monitor history limits fail during configuration} -body {
-    ::app_config::monitor_store {request_monitor {history_max_events 0}}
-} -returnCodes error -result {request_monitor.history_max_events must be a positive integer}
 
 # Run the real Lambda initializer with disposable configuration. Only KMS
 # decryption, database connections and router startup are replaced.
 file mkdir [file join $root tcl]
-foreach name {config private-config local-ratelimit patch accounts} {
+foreach name {config private-config local-ratelimit patch key-migration accounts} {
     file copy [file join $sourceRoot tcl $name.tcl] [file join $root tcl $name.tcl]
 }
 foreach {name script} {

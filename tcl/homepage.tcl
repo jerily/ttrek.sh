@@ -53,7 +53,7 @@ proc ::homepage::stores {} {
 # Signed URLs are generated for this response, never kept in a metadata cache.
 proc ::homepage::image {entry store item} {
     set source [dict get $entry image]
-    lassign [::web::static::wiki::image_source $source] normalized fragment
+    lassign [::content_images::image_source $source] normalized fragment
     if {$normalized ne $source || $fragment ne {}} {error "invalid showcase image"}
     foreach key {image_width image_height} {
         if {![string is integer -strict [dict get $entry $key]] || [dict get $entry $key] < 1} {
@@ -63,21 +63,34 @@ proc ::homepage::image {entry store item} {
     set image [dict create src /homepage/images/[dict get $entry id] \
         alt [dict get $entry image_alt] width [dict get $entry image_width] height [dict get $entry image_height]]
     if {[dict get $store -s3] ne {}} {
-        set reference [dict get $item image_references $source]
-        dict set image src $source
+        set references [::content_images::references [::cmark_gfm::render_gfm_html [dict get $item markdown]]]
+        if {![dict exists $references $source]} {error "Showcase image is not in the published page"}
+        dict set image src [::content_images::image_url [dict get $store -s3] $source]
     } else {
         set filename [file join [::site::root] content docs $source]
-        if {![file isfile $filename] || [::web::static::wiki::image_type $filename] eq {}} {
+        if {![file isfile $filename] || [::content_images::image_type $filename] eq {}} {
             error "showcase image is unavailable: $source"
         }
     }
-    set markup [::views::render homepage-image.html.jinja [text_fields $image]]
-    if {[dict get $store -s3] ne {}} {
-        # Let the package validate/sign the URL; only this generated img is HTML.
-        return [::web::static::wiki::render_markdown $store [dict create \
-            markdown_html $markup image_references [dict create $source $reference]]]
+    ::views::render homepage-image.html.jinja [text_fields $image]
+}
+
+proc ::homepage::page_summaries {store paths} {
+    if {![llength $paths]} {return {}}
+    set query [::tpersist::db_select web_wiki_items -columns {path markdown}]
+    set query [::tpersist::db_where $query -expr {active = TRUE AND item_type = 'page'}]
+    set query [::tpersist::db_where $query [::tpersist::db_in [::tpersist::db_col path] \
+        [lmap path $paths {::tpersist::db_value $path -type text}]]]
+    set pages {}
+    foreach row [dict get [::ttrek::web::wiki::execute $store $query] rows] {
+        dict set pages [dict get $row path] $row
     }
-    return $markup
+    return $pages
+}
+
+proc ::homepage::latest_post {store} {
+    set query [::ttrek::web::blog::posts_query $store -columns {path title published_at}]
+    lindex [dict get [::tpersist::db_execute [dict get $store -connection] [::tpersist::db_limit $query 1]] rows] 0
 }
 
 # Resolve the configured resource using its validated settings.
@@ -90,13 +103,13 @@ proc ::homepage::resolve {entries stores} {
     foreach entry $entries {
         if {![dict exists $entry type]} continue
         if {[dict get $entry type] in {example doc} && [dict exists $entry path] &&
-            ![catch {::web::static::wiki::canonical_path [dict get $entry path]} path]} {lappend paths $path}
+            ![catch {::ttrek::web::wiki::canonical_path [dict get $entry path]} path]} {lappend paths $path}
         if {[dict get $entry type] eq "packages" && [dict exists $entry packages]} {
             lappend names {*}[lrange [dict get $entry packages] 0 2]
         }
     }
     # Either collection may be unavailable independently during provisioning.
-    catch {set pages [::web::static::wiki::page_summaries [dict get $stores wiki] $paths]}
+    catch {set pages [page_summaries [dict get $stores wiki] $paths]}
     set catalog {}
     if {[llength $names]} {
         catch {set catalog [::recipe_search::catalog_entries [::recipe_search::database registry_catalog [lsort -unique $names]]]}
@@ -112,12 +125,12 @@ proc ::homepage::resolve {entries stores} {
             switch -- $type {
                 example - doc {
                     set path [dict get $entry path]
-                    ::web::static::wiki::canonical_path $path
+                    ::ttrek::web::wiki::canonical_path $path
                     if {![dict exists $pages $path]} {continue}
                     foreach key {title description} {dict set fields $key [list S [dict get $entry $key]]}
                     dict set fields url [list S /docs$path]
                     if {$type eq "example"} {
-                        set item [::web::static::wiki::summary_images [dict get $stores wiki] [dict get $pages $path]]
+                        set item [dict get $pages $path]
                         dict set fields image_html [list S [image $entry [dict get $stores wiki] $item]]
                         dict set fields preview_label [list S [dict get $entry preview_label]]
                     } else {
@@ -127,13 +140,13 @@ proc ::homepage::resolve {entries stores} {
                 latest_blog {
                     set store [dict get $stores blog]
                     if {[dict exists $entry path]} {
-                        set post [::web::static::blog::load $store [dict get $entry path]]
+                        set post [::ttrek::web::blog::load $store [dict get $entry path]]
                     } else {
-                        set post [::web::static::blog::latest_post $store]
+                        set post [latest_post $store]
                     }
                     if {$post eq {}} {continue}
                     set path [dict get $post path]
-                    ::web::static::blog::canonical_path $path
+                    ::ttrek::web::blog::canonical_path $path
                     dict set fields title [list S [dict get $post title]]
                     dict set fields date [list S [dict get $post published_at]]
                     dict set fields url [list S /blog$path]
@@ -188,10 +201,10 @@ proc get_homepage_image_handler {ctx req} {
     foreach entry [dict get $::homepage::config slides] {
         if {[dict get $entry id] ne $id || [dict get $entry type] ne "example"} {continue}
         set source [dict get $entry image]
-        lassign [::web::static::wiki::image_source $source] normalized fragment
+        lassign [::content_images::image_source $source] normalized fragment
         if {$normalized ne $source || $fragment ne {}} {break}
         set filename [file join [::site::root] content docs $source]
-        set type [::web::static::wiki::image_type $filename]
+        set type [::content_images::image_type $filename]
         if {$type eq {} || ![file isfile $filename]} {break}
         return [::assets::respond /homepage/images/$id $req $type [::assets::read_bytes $filename]]
     }

@@ -40,41 +40,18 @@ proc ::accounts::local_keys {directory} {
     try {return [::tjson::json_to_simple [read $channel]]} finally {close $channel}
 }
 
-# Mount accounts on the worker's existing SQL connection and site templates.
-proc ::accounts::mount {router settings templates args} {
-    set secret [::private_config::option {*}$args]
-    variable store
-    variable mount
-    package require web-user 1.0.0
-    if {$mount ne {}} {::web::user::release $mount}
-    set mount {}; set store {}
-    set config [dict get $settings account]
-    ::app_config::load_session_backend [dict get $config policy]
-    set display [dict merge [dict get $config display] [dict create \
-        validate_templates [::site::validate_templates] \
-        master_template [dict get $templates account-master.html.jinja] \
-        templates [dict create master.html.jinja [dict get $templates master.html.jinja]]]]
-    dict set display assets_url [::assets::base_url /user/_assets]
-    dict set display email_queue_callback ::accounts::email_queued
-    set mount [::web::user::mount $router -connection [dict get $settings content_connection] \
-        -policy [dict get $config policy] -config $display -secret_config $secret]
-    set store [dict get $mount -store]
-    return $mount
-}
-
 # Prepare account resources when a registered route or hook needs them.
 proc ::accounts::prepare {settings args} {
     variable store
     variable mount
-    package require web-user 1.0.0
-    if {$mount ne {}} {::web::user::release $mount}
+    package require ttrek-web-user 3.0.11
+    if {$mount ne {}} {::ttrek::web::user::release $mount}
     set mount {}; set store {}
     set config [dict get $settings account]
     ::app_config::load_session_backend [dict get $config policy]
     set display [dict merge [dict get $config display] [::views::mount_settings account]]
-    dict set display assets_url [::assets::base_url /user/_assets]
     dict set display email_queue_callback ::accounts::email_queued
-    set mount [::web::user::prepare_mount -connection [dict get $settings content_connection] \
+    set mount [::ttrek::web::user::prepare_mount -connection [dict get $settings content_connection] \
         -policy [dict get $config policy] -config $display -secret_config [::private_config::option {*}$args]]
     set store [dict get $mount -store]
     return $mount
@@ -108,25 +85,12 @@ proc ::accounts::email_queued {queueUrl} {
     } finally {$client destroy}
 }
 
-# Adapt verified account IDs to treqmon's session field, counting each user once.
-proc ::accounts::monitor_enter {context request} {
-    variable mount
-    dict unset request session
-    if {![has_cookie $request]} {return $request}
-    ensure
-    set user [::web::user::current_user $mount $request $context]
-    if {$user ne {}} {
-        dict set request session [dict create loggedin true id [dict get $user id]]
-    }
-    return $request
-}
-
 # Check the live grant for protected monitor routes.
 proc ::accounts::can_view_monitor {request context} {
     variable mount
     if {![dict exists [::site::config] account] || ![has_cookie $request]} {return 0}
     ensure
-    ::web::user::authorize_permission $mount request_monitor.view $request $context view /request-monitor
+    ::ttrek::web::user::authorize_permission $mount request_monitor.view $request $context view /request-monitor
 }
 
 proc ::accounts::monitor_authorize {context request} {
@@ -139,21 +103,41 @@ proc ::accounts::monitor_authorize {context request} {
     return $request
 }
 
+# Render through the same permission-aware registry for both admin tools.
+proc ::accounts::widget {package service name request context} {
+    package require ttrek-web-widgets 0.2.1
+    set registry [::ttrek::web::widgets::Registry new [list ::ttrek::web::user::widget_access [ensure]]]
+    try {
+        $registry register $package $service
+        set widgets [$registry fragments [$registry collect $name] $request $context]
+        return [dict get [lindex [dict get $widgets widget_fragments] 1] $name]
+    } finally {$registry destroy}
+}
+
 proc ::accounts::dashboard {context request} {
     if {![dict exists [::site::config] account]} {return [get_catchall_handler $context $request]}
     set mount [ensure]
-    set user [::web::user::current_user $mount $request $context]
-    if {$user eq {}} {return [::web::user::sign_in_redirect $mount $request]}
+    set user [::ttrek::web::user::current_user $mount $request $context]
+    if {$user eq {}} {return [::ttrek::web::user::sign_in_redirect $mount $request]}
 
-    set grants [::web::user::permissions [dict get $mount -store] [dict get $user id]]
-    if {"admin_dashboard.manage" ni $grants} {
-        return [::web::user::response 403 Forbidden text/plain]
+    set store [dict get $mount -store]
+    set uid [dict get $user id]
+    set grants [::ttrek::web::user::permissions $store $uid]
+    if {![::ttrek::web::user::permission_granted $grants admin_dashboard.manage]} {
+        return [::ttrek::web::core::response 403 Forbidden text/plain]
     }
-    set html [::views::render admin-dashboard.html.jinja [dict create \
-        title {S {Admin dashboard}} prefix [list S [dict get $mount -prefix]] \
-        can_view_monitor [list BOOL [expr {"request_monitor.view" in $grants}]] \
-        can_manage_users [list BOOL [expr {"users.manage" in $grants}]]]]
-    return [::web::user::response 200 $html]
+    set manage [::ttrek::web::user::permission_granted $grants users.manage]
+    set fields [dict create title {S {Admin dashboard}} prefix [list S [dict get $mount -prefix]] \
+        can_view_monitor [list BOOL [::ttrek::web::user::permission_granted $grants request_monitor.view]] \
+        can_manage_users [list BOOL $manage]]
+    if {$manage} {
+        try {
+            dict set fields directory [widget ttrek-web-user $mount user/manage_accounts $request $context]
+        } trap {WEB USER} {message options} {
+            return [::ttrek::web::core::response [lindex [dict get $options -errorcode] 2] $message text/plain]
+        }
+    }
+    return [::ttrek::web::core::response 200 [::views::render admin-dashboard.html.jinja $fields]]
 }
 
 # Fill the shared layout from this request's session, including a newly rotated cookie.
@@ -163,7 +147,7 @@ proc ::accounts::navigation {request response context} {
     if {[string first $marker [dict get $response body]] < 0} {return $response}
     set html {}
     if {[dict exists [::site::config] account]} {
-        package require web-user::config 1.0
+        package require ttrek-web-user::config 2.3
         set prefix [dict get [::site::config] account display prefix]
         set cookie [::responses::header $response Set-Cookie]
         if {$mount ne {} && [string match [dict get $mount -cookie]=* $cookie]} {
@@ -172,21 +156,21 @@ proc ::accounts::navigation {request response context} {
         set user {}
         if {[has_cookie $request]} {
             ensure
-            set user [::web::user::current_user $mount $request $context]
+            set user [::ttrek::web::user::current_user $mount $request $context]
         }
         set selected [expr {[dict get $request path] eq $prefix || [string match $prefix/* [dict get $request path]]}]
         set dashboardMarker {<!-- ttrek-admin-dashboard-link -->}
         if {$selected && [string first $dashboardMarker [dict get $response body]] >= 0} {
             set link {}
-            if {$user ne {} && [::web::user::has_permission [dict get $mount -store] [dict get $user id] admin_dashboard.manage]} {
+            if {$user ne {} && [::ttrek::web::user::has_permission [dict get $mount -store] [dict get $user id] admin_dashboard.manage]} {
                 set link {<p class="account-dashboard-link"><a href="/admin">Admin dashboard</a></p>}
             }
             dict set response body [string map [list $dashboardMarker $link] [dict get $response body]]
         }
-        set target [expr {$selected ? [::web::user::requested_return_to $request] : [::web::user::request_target $request]}]
+        set target [expr {$selected ? [::ttrek::web::user::requested_return_to $request] : [::ttrek::web::user::request_target $request]}]
         set html [::views::render account-navigation.html.jinja [dict create \
             signed_in [list BOOL [expr {$user ne {}}]] selected [list BOOL $selected] prefix [list S $prefix] \
-            return_query [list S [::web::user::return_query $target]]]]
+            return_query [list S [::ttrek::web::user::return_query $target]]]]
         ::responses::set_header response Cache-Control no-store
         ::responses::set_header response ETag {}
     }
@@ -198,7 +182,7 @@ proc ::accounts::navigation {request response context} {
 proc ::accounts::prune {{batch 500}} {
     variable store
     if {$store eq {}} {error "Accounts are not configured in this worker"}
-    ::web::user::prune $store $batch
+    ::ttrek::web::user::prune $store $batch
 }
 
 # Called only by the explicit private maintenance task, never by a request or
@@ -207,14 +191,14 @@ proc ::accounts::sync_access {} {
     variable store
     if {$store eq {}} {error "Accounts are not configured in this worker"}
     set access [dict get [::site::config] account access]
-    ::web::user::sync_access $store [dict get $access groups] [dict get $access permissions]
+    ::ttrek::web::user::sync_access $store [dict get $access groups] [dict get $access permissions]
 }
 
 # Explicit maintenance uses this tenant's existing encryption and MAC keys.
 proc ::accounts::migrate_user_ids {} {
     variable store
     if {$store eq {}} {error "Accounts are not initialized"}
-    ::web::user::migrate_user_ids $store
+    ::ttrek::web::user::migrate_user_ids $store
 }
 
 # Temporary upgrade: encrypt bare bcrypt hashes through November 16, 2026
@@ -228,14 +212,14 @@ proc ::accounts::migrate_password_hashes {} {
     set counts {web_user_users 0 web_user_registrations 0}
     ::tpersist::db_transaction $connection {
         foreach table [dict keys $counts] {
-            set query [::tpersist::db_where [::tpersist::db_select $table] [::web::user::predicate $store {}]]
+            set query [::tpersist::db_where [::tpersist::db_select $table] [::ttrek::web::user::predicate $store {}]]
             ::tpersist::db_foreach_row $connection row $query {
                 set hash [dict get $row password]
                 if {![regexp {^\$2[aby]\$(0[4-9]|[12][0-9]|3[01])\$[./A-Za-z0-9]{53}$} $hash]} continue
                 set uid [dict get $row id]
-                set encrypted [::web::user::seal $store $hash [list password-hash $uid]]
+                set encrypted [::ttrek::web::user::seal $store $hash [list password-hash $uid]]
                 # Do not overwrite a password changed since this row was read.
-                if {[::web::user::update $store $table [dict create id $uid password $hash] \
+                if {[::ttrek::web::user::update $store $table [dict create id $uid password $hash] \
                         [dict create password $encrypted]] != 1} {
                     error "Account credentials changed during initialization; retry"
                 }
