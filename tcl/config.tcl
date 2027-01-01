@@ -398,7 +398,7 @@ proc ::app_config::account {config root {localDirectory {}}} {
     if {[dict exists $config account]} {set input [dict get $config account]}
     set policy [dict create db_dialect [expr {[mode] eq "LOCAL" ? "sqlite" : "postgres"}] \
         tenant ttrek.sh collect_names true password_min_length 6 registration_captcha true \
-        verification_emails_enabled true captcha_length 6 \
+        verification_emails_enabled true totp_algorithm SHA256 captcha_length 6 \
         captcha_letters true login_captcha_after 3 login_captcha_window 900 cleanup_grace_period 3600]
     set display [dict create prefix /user title {Your account} issuer ttrek.sh origin {} \
         email_enabled true enabled_flows password-login,email-login default_flow password-login login_after_email_verification true email_from noreply@ttrek.sh email_region eu-central-1 \

@@ -45,6 +45,7 @@ password_min_length=6
 tenant=ttrek.sh
 # Public site name for email subjects and authenticator apps.
 issuer=ttrek.sh
+totp_algorithm=SHA256
 registration_captcha=true
 captcha_length=6
 captcha_letters=true
