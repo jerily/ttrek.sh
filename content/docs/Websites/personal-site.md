@@ -1,236 +1,175 @@
 # Your first personal website with ttrek
 
-![A personal website taking shape from paper notes, a laptop, and a path to the cloud](images/websites/static-personal-site.png)
+Alex Rivers walks a mile of canal towpath with a pocket recorder. On one
+walk a train drowns out the water. On the next, the recorder catches a
+bicycle crossing the bridge. Alex keeps the stories in a **Journal** and
+the useful bits, including a small Tcl program, in a **Notebook**.
 
-A personal website gives your writing a home: a short introduction, a journal
-for new ideas, and a notebook for things you want to find again. You do not have
-to build all of that before writing your first sentence. `example-personal-site`
-provides a working starting point that you can copy and make your own.
+In this guide you’ll take over Alex’s fictional site, write a page of your
+own, and link to it from your first journal entry. You need a text editor,
+a terminal and a browser. Visitors can read the site without signing in.
+For a site where other people can write too, see
+[Build a community website](/docs/websites/community).
 
-This is the simplest website example to start with. You edit ordinary Markdown
-files on your computer, then read the result in your browser. There are no user
-accounts to create and no site database to set up. For accounts and discussions,
-try [the community example](/docs/websites/community).
+## 1. Get the example and start it
 
-Follow the steps below to copy the example, make it yours, and run it on your
-computer. At the end, you will prepare your AWS credentials for deployment.
-
-## 1. Get your tools ready
-
-You need a terminal, a text editor, a browser, and ttrek.
-Follow [Getting started](/docs/getting-started) to install
-ttrek and the build tools. An internet connection is needed to download packages;
-some dependencies compile from source, so the first installation takes longer.
-
-## 2. Clone the example
-
-Open a terminal in the folder where you keep your projects:
+Follow [Getting started](/docs/getting-started) to install ttrek 2.2.0 or
+later and the build tools. Open a terminal in your projects folder and run
 
 ```sh
 ttrek clone example-personal-site -outdir my-personal-site
 cd my-personal-site
-```
-
-Think of `clone` as taking home a copy of a recipe book: the example's files
-become your files to change. `-outdir` names the folder to create; choose a new
-or empty folder.
-
-Your copy includes the pages, design, and a `ttrek.json` file listing the packages
-the website needs. Next, you will install those packages and start the site.
-
-## 3. Install and run locally
-
-From `my-personal-site`, run:
-
-```sh
 ttrek install -y
-ttrek run -script start
+./main.tcl
 ```
 
-`install` reads the dependency list and puts the packages in the project's
-`ttrek-venv` folder. `-y` accepts the installation plan. The start command runs
-`start.sh` to bring up your website.
+Choose a new or empty folder for `-outdir`. The first installation takes a
+while because ttrek downloads and builds dependencies in `ttrek-venv/`.
+Leave the server running and open [localhost:8080](http://localhost:8080).
 
-Open **http://localhost:8080** and leave the terminal running. `localhost` means
-“this computer.” `8080` is the port: the numbered door where this server listens.
-No AWS account or keys are needed for local work.
+![Alex Rivers’ homepage with an illustrated field note, journal and notebook navigation](images/build-websites/personal-home.png)
 
-![Personal homepage with an introduction, journal entries, and notebook links](images/build-websites/personal-home.png)
+Select **Try the recording log**. The example counts visits to each place
+along the canal. You can try it in a second terminal from the same directory.
+Run `ttrek run -- tclsh9.1`, paste the program from the page, then enter
+`exit`. You should see `Railway bridge` and `Lock Four` once each.
 
-*The sample profile belongs to fictional developer Alex Rivers. Make it your own
-in the next steps.*
+![A notebook page with the Tcl recording log and an explanation of its output](images/build-websites/personal-page.png)
 
-Use **Ctrl-C** in the terminal to stop the server. Start it again with the same
-command. If another program uses port 8080, choose a different one:
+Stop the server with **Ctrl-C**. After you edit a file, run `./main.tcl`
+again and refresh the browser. You only need to install again when the
+dependencies change. If port 8080 is busy, use `./main.tcl --port 8090`
+and open [localhost:8090](http://localhost:8090).
 
-```sh
-ttrek run -script start -- --port 8090
+## 2. Put your name on the site
+
+Open `templates/layout-base.jinja`. Replace Alex’s name, initials, byline,
+page description and footer. Check the source link in the footer too.
+This layout surrounds the homepage, notebook pages and journal entries.
+
+Open `templates/home.jinja`. Rewrite the introduction and the note headed
+**On the workbench**. Leave the two `widget` calls in place. They fill in the
+journal and notebook lists from your writing.
+
+For example, suppose you’re learning to draw the buildings on your street.
+Try this introduction in place of Alex’s paragraph.
+
+```html
+<p class="intro-description">
+  I’m Jo. Every Sunday I draw one shopfront on Brook Street.
+  Here you can see the sketches and borrow my drawing exercises.
+</p>
 ```
 
-Then open **http://localhost:8090**. The `--` separates ttrek's options from the
-options passed to the example.
+Change the title in `main.tcl` and update `content/wiki/about.md` and
+`content/wiki/now.md`. Restart and follow **About** and **Now** to see how
+the same navigation works on each page.
 
-## 4. Understand the few files that matter
+## 3. Add a notebook page
 
-| File or folder | Think of it as | What to change |
-| --- | --- | --- |
-| `content/wiki/` | Your notebook | About, projects, reading lists, and useful notes |
-| `content/blog/` | Your dated journal | Posts about things you build or learn |
-| `content/images/` | Your picture drawer | Images shared by notebook pages and journal posts |
-| `assets/home.html.jinja` | Your front door | The homepage introduction |
-| `assets/page.html.jinja` | A frame around every page | Your name, monogram, navigation, and footer |
-| `assets/site.css` | The paint and spacing | Colors, fonts, and layout details |
-| `ttrek.json` | A list of building blocks | Dependencies and the start script |
-
-You write the content in your editor, and visitors read it on the website.
-`web-static-wiki` handles the notebook and `web-static-blog` handles the journal.
-A Tcl server brings the pages to your browser.
-
-You write Markdown, a plain text format. A line starting with `#` is a heading,
-`**words**` makes words bold, and lines beginning with `-` form a list. The
-packages turn that text into the HTML your browser displays.
-
-## 5. Make the homepage yours
-
-Open `assets/home.html.jinja` in your editor and find “Hi, I’m Alex.” Replace
-that paragraph with a short introduction: who you are, what you make, and what
-a reader can find here. In `assets/page.html.jinja`, replace Alex Rivers and
-`ar.` with your name and initials. Keep the template expressions such as
-`{{ title }}`: they insert the title of the page being displayed.
-
-Stop and restart the server, then refresh the browser. Try one small change at
-a time so you can see what it does. To change the palette next, open
-`assets/site.css` and look at `--paper`, `--ink`, and `--quiet` near the top.
-
-## 6. Write a notebook page
-
-Create `content/wiki/my-first-page.md` in your editor and save:
+Use the notebook for material you’ll keep updating. Create
+`content/wiki/shopfronts.md` and save the following Markdown.
 
 ```markdown
-# My first page
+# A five-minute shopfront sketch
 
-Hello from my new website!
+1. Draw a rectangle for the whole building.
+2. Mark the top of the door and carry that line across the windows.
+3. Spend the last minute on one detail you would miss from a car.
 
-This is my **first notebook page**.
-
-- Write an idea
-- Save it
-- Come back tomorrow
+My favourite so far is the little brass bell above the bakery door.
 ```
 
-Restart the server. Click **Notebook** to find the new page, or open
-**http://localhost:8080/wiki/my-first-page** directly.
+Restart and open **Notebook**. The first heading supplies the title. The
+filename gives the page its address, `/wiki/shopfronts`. Change the title
+and the address stays the same. The new page also appears in the notebook
+list on the homepage.
 
-The filename chooses the address. `my-first-page.md` becomes
-`/wiki/my-first-page`. The first heading chooses the displayed title. You can
-change the heading without breaking the address. Renaming the file changes
-the address, so update links if you do that.
+In `templates/home.jinja`, replace the link to the recording log with
+`<a href="/wiki/shopfronts">Try a five-minute sketch →</a>`.
 
-Folders work too: `content/wiki/projects/weather-tool.md` becomes
-`/wiki/projects/weather-tool`. The notebook lists folders and pages for you.
+## 4. Write a journal entry
 
-## 7. Add a journal entry
-
-Create `content/blog/2026-11-15-hello.md`:
+Use the journal to tell the story behind a notebook page. Create
+`content/blog/2026-11-15-bakery.md` with this text.
 
 ```markdown
-# A small beginning
+# The bakery before breakfast
 
-Today I gave my writing a home.
+The baker switched on the lights halfway through my drawing.
+Suddenly I could see trays of rolls where I’d drawn the reflection
+of a tree. I kept the tree.
 
-## What I learned
-
-A website can start with a few text files and a working example.
-
-## What comes next
-
-I will add a short page about the project I am building.
+Here’s the [five-minute exercise](/wiki/shopfronts) I used.
 ```
 
-Use a real date in `YYYY-MM-DD` form, followed by a dash and a short filename.
-The date sorts the journal, newest first. This file appears at
-`/blog/2026-11-15-hello`; recent posts also appear on the homepage.
-Future dates do not schedule publication: every included post is visible.
-Keep unfinished drafts outside `content/` until you want them to appear.
+Restart and open **Journal**. Follow the link in your new entry to the
+notebook. Then go home and check **Recent entries**. It shows the three
+newest posts. The complete journal keeps the fourth one.
 
-After saving, stop and restart the server, then refresh. The server reads a copy
-of your Markdown at startup, much like opening a book at the beginning of a
-reading session. Saving a file changes the book on disk; restarting opens the
-updated copy. Refreshing the browser alone does not reload the files.
+Use a real date and a short name in the form `YYYY-MM-DD-slug.md`.
+The address for this entry is `/blog/2026-11-15-bakery`. The date controls
+ordering. Even future-dated files go live at startup, so keep drafts outside
+`content/blog/`.
 
-The same rule applies to deletion. Remove a Markdown file, restart, and its page
-and listing disappear. Keep copies or use version control for writing you might
-want to recover. Back up the project files, not just the generated `ttrek-venv`
-folder: dependencies can be installed again, but your writing is yours to keep.
+## 5. Show a sketch
 
-### Add a picture
+Put your picture in `public/bakery.jpg`. In `app.json`, update the existing
+`cdn` section so the host can serve it.
 
-Copy a picture into `content/images/`, for example `photo.jpg`. Add this to a
-notebook page or journal post:
+```json
+{
+  "cdn": {
+    "files": ["public/style.css", "public/notebook.svg", "public/bakery.jpg"]
+  }
+}
+```
+
+Add this line to the journal entry, then restart and refresh the page.
 
 ```markdown
-![A description of my photo](photo.jpg)
+![Pencil sketch of a bakery with a tree reflected in the window](/bakery.jpg)
 ```
 
-Restart the site and refresh the page. The words in square brackets describe the
-picture for readers who cannot see it. The filename in parentheses chooses the
-file in your image folder. The site supplies its browser address automatically,
-so the same reference works on every page, including pages in subfolders.
+The leading slash makes the link work from any page. The browser requests
+`/bakery.jpg` even though the file lives under `public/`. Use the same
+approach for another picture. Keep anything private out of the public list.
 
-For a folder such as `content/images/projects/`, use `projects/photo.jpg`.
-PNG, JPEG, WebP, GIF and SVG work, along with AVIF, ICO and BMP. Keep each image
-under 20 MiB. Images are served by your local website; no cloud setup is needed.
+## 6. Know what to keep
 
-## 8. Prepare your AWS access key pair
+Your Markdown, templates, styles, illustrations and application files are
+the source of the site. Keep them together in version control. The server
+builds a local SQLite database under `data/example-personal-site/` and
+synchronizes the Markdown at startup. Removing a file removes its page on
+the next start. Update any links to it as well.
 
-Your site is now running locally. To prepare for AWS deployment, use an
-access key ID and secret access key belonging to the intended deployment
-identity. These identify who is making AWS requests; the identity's permissions
-determine what those requests may do. Keep the keys outside your project and
-never put them in Markdown, templates, `ttrek.json`, or Git.
+| To change | Open |
+| --- | --- |
+| Fonts, colours and layout on small screens | `public/style.css` |
+| The homepage illustration and tab icon | `public/notebook.svg` |
+| The number of recent entries | `library/home.tcl` |
+| The homepage route and public files | `app.json` |
+| The read-only notebook and journal | `site.tcl` |
+| Package versions and the start command | `ttrek.json` |
 
-Install the [AWS CLI using Amazon's instructions](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html),
-then confirm it is available:
+`main.tcl` starts `ttrek-web-host`. Its first line tells the operating system
+to run Tcl 9.1 in the project environment.
 
-```sh
-aws --version
+```tcl
+#!/usr/bin/env -S ttrek run -- tclsh9.1
 ```
 
-Create a named profile so this site's credentials are easy to select:
-
-```sh
-aws configure --profile personal-site
-```
-
-At the prompts, enter your access key ID, secret access key, intended AWS region,
-and `json` as the output format. AWS stores the profile in your home directory's
-`.aws` files. These are separate from the site. See
-[AWS configuration and credential files](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html).
-Temporary credentials also need their session token.
-
-Check which account and identity the profile uses:
-
-```sh
-aws sts get-caller-identity --profile personal-site
-```
-
-Check the returned `Account` and `Arn` against the intended deployment identity.
-This verifies the identity, not its permission to deploy a stack. The command
-creates no website resources. See [GetCallerIdentity](https://docs.aws.amazon.com/cli/latest/reference/sts/get-caller-identity.html).
-
-## 9. Put your website online
-
-The next installment will walk through deploying to AWS, opening your public
-website, and publishing changes. For now, your site runs on your computer and
-your AWS profile is ready for the deployment steps.
+The named command `ttrek run -script start` runs the same file.
+`site.tcl` mounts `ttrek-web-wiki` and `ttrek-web-blog` for reading.
+`library/home.tcl` collects their widgets for the homepage. There’s no
+account setup or browser editor.
 
 ## If something gets stuck
 
 | What you see | What to try |
 | --- | --- |
-| The destination is not empty | Choose a different `-outdir` name or an empty directory. |
-| A missing build tool | Install the named tool, then rerun `ttrek install -y`. |
-| The browser cannot connect | Keep the start command running and open the exact local URL it prints. |
-| Your changes do not appear | Save, stop, restart, and refresh. Confirm you edited the content directory printed at startup. |
-| A journal file is rejected | Give it a real date followed by a dash, for example `2026-11-15-hello.md`. |
-| AWS reports invalid credentials | Check the named profile and whether the keys or temporary session have expired. |
+| A build tool is missing | Install the named tool and repeat `ttrek install -y`. |
+| The browser cannot connect | Keep the terminal open and use the same port as the server. |
+| A page still shows old text | Check the filename, save it, stop the server, start it from the project directory and refresh. |
+| A picture is missing | Check the exact spelling and case in `public/`, `cdn.files` and the Markdown link. Open the picture’s URL directly. |
+| A journal post is missing from the homepage | Look in **Journal** and check the date in the filename. |
