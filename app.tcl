@@ -12,6 +12,9 @@ package require twebserver
 set dir [file dirname [info script]]
 
 source [file join $dir tcl config.tcl]
+::app_config::system_ca_bundle
+package require ttrek-web-git 0.3.0
+::ttrek::web::git::limits
 set loading [::app_config::loading]
 package require tconfig::decrypt
 set config [::app_config::load $dir]

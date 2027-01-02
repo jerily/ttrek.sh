@@ -878,8 +878,9 @@ Deploying the site does not start the patch build. The HTTP API cannot run it.
 Each stage logs its status and duration. A failure stops setup. Earlier
 committed stages and uploaded objects remain in place. Correct the failure
 and rerun `site.setup`. For targeted changes use `task_initdb_website`,
-`task_sync_access`, `task_sync_website` or `task_refresh_package_tracker`.
-The sync task includes the registry and search snapshot.
+`task_sync_access`, `task_sync_website`, `task_refresh_registry` or
+`task_refresh_package_tracker`. Both website sync and registry refresh publish
+the registry and search snapshot. Only website sync also imports wiki and blog content.
 
 ### First upgrade to the new key formats
 
@@ -1053,8 +1054,11 @@ atomic check-and-record, preserves simultaneous requests, and expires idle keys.
 
 `admin_dashboard.manage` grants access to `/admin` and shows **Admin dashboard**
 on the account overview. The dashboard links to **Request Monitor** for
-accounts with `request_monitor.view` and embeds `user/manage_accounts` for
-accounts with `users.manage`. The default admin group has all three permissions.
+accounts with `request_monitor.view`. The **Manage Users** card opens
+`/admin/widgets/user/manage_accounts` for accounts with `users.manage`.
+The **Refresh Registry** button queues `task_refresh_registry` for accounts with
+`git.sync`. After deploying the new routes and Lambda, run `site.setup` to apply the
+updated permissions, create `package_files` and refresh the registry.
 `/request-monitor` and `/request-monitor/recent` display the same
 `reqmon/overview` widget. It reads a fresh Valkey history of up to 10,000
 completions and shows the latest 100 with response time averages. IP addresses,

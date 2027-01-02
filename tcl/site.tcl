@@ -26,7 +26,7 @@ if {![llength [info commands ::site_profile::begin]]} {
     source [file join [file dirname [info script]] profile.tcl]
 }
 
-foreach module {assets browser-assets responses templates releases content-images request-validation search handlers request-monitor homepage accounts forum package-tracker} {
+foreach module {assets browser-assets responses templates releases content-images request-validation search handlers request-monitor homepage accounts registry-admin forum package-tracker} {
     uplevel #0 [list source [file join [file dirname [info script]] $module.tcl]]
 }
 
@@ -85,6 +85,7 @@ proc ::site::mount {router args} {
         set account [dict get $settings account]
         set display [dict get $account display]
         mount_package $router account [dict get $display prefix] $display [dict get $account policy]
+        ::registry_admin::mount $router
         set prefix /forum
         if {[dict exists $settings forum prefix]} {set prefix [dict get $settings forum prefix]}
         mount_package $router forum $prefix
@@ -251,6 +252,9 @@ proc ::site::sensitive_enter {router context request} {
     if {[lindex $command 0] eq "::site::package_dispatch"} {set command [lindex $command 2]}
     set handler [lindex $command 0]
     set action [namespace tail $handler]
+    if {$handler eq "::registry_admin::refresh"} {
+        return [::tratelimit::middleware::enter_route refresh_registry $context $request]
+    }
     if {[string match ::ttrek::web::user::* $handler]} {
         return [::tratelimit::middleware::enter_route account_$action $context $request]
     }

@@ -44,8 +44,11 @@ API over verified HTTPS through NAT. Generated production files, local INI files
 by Git. No ACM private key is exported or stored in the repository.
 
 The admin dashboard checks `admin_dashboard.manage`. The request monitor
-requires `request_monitor.view` on both URLs. The dashboard renders the
-`user/manage_accounts` widget only for accounts with `users.manage`.
+requires `request_monitor.view` on both URLs. The **Manage Users** card and
+its directory page also require `users.manage`. The registry refresh form and
+`POST /admin/registry/refresh` require both dashboard access and `git.sync`.
+The server checks current permissions, origin and the session CSRF token.
+The repository and task are fixed by the server.
 
 ## Pending
 

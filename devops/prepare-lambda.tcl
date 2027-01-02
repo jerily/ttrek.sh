@@ -16,7 +16,8 @@ foreach asset {public/asset-manifest.json public/css/site.css public/js/site.js 
     }
 }
 package require http
-package require tgit2 0.1.0
+package require ttrek-web-git 0.3.0
+package require ttrek-web-git::handler
 package require ttrek-web-user 3.0.11
 package require ttrek-web-forum 2.0.2
 package require pure-tcl-aws-ses 1.0.0

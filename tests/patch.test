@@ -19,15 +19,38 @@ set patchRoot [makeDirectory patch-site]
 file copy [file join $root content] [file join $patchRoot content]
 set sourceRegistry [makeDirectory patch-registry]
 file copy [file join $root tests fixtures registry] $sourceRegistry
-package require tgit2 0.1.0
-rename ::tgit2::clone ::tgit2::original_clone
-proc ::tgit2::clone {flag depth url directory} {
-    set ::lastClone $directory
-    if {[list $flag $depth $url] ne {-depth 1 https://github.com/jerily/ttrek-registry.git}} {
-        error "Unexpected registry clone arguments"
+# Exercise the real service, bindings and cleanup against an offline tree.
+package require ttrek-web-git 0.3.0
+rename ::ttrek::web::git::dispatch ::ttrek::web::git::native_dispatch
+proc ::ttrek::web::git::dispatch {config op name args} {
+    set root [file join $::sourceRegistry registry]
+    if {$name ne "registry" || [dict get $config -repositories] ne {registry https://github.com/jerily/ttrek-registry.git}} {
+        error "Unexpected repository"
     }
-    if {![file isdirectory [file join $::sourceRegistry registry]]} {error "Registry unavailable"}
-    foreach path [glob -nocomplain -directory [file join $::sourceRegistry registry] *] {file copy $path $directory}
+    switch -- $op {
+        clone {
+            set ::lastClone [dict get $config -directory]
+            if {$args ne {-depth 1} || ![file isdirectory $root]} {error "Registry unavailable"}
+            return {current fixture}
+        }
+        read-dir {
+            if {$args ne {-recursive -ref fixture}} {error "Unexpected tree read"}
+            return [lmap path [glob -nocomplain -tails -directory $root */*/*] {
+                dict create path $path type [file type [file join $root $path]]
+            }]
+        }
+        read-file {
+            lassign $args path flag revision mode
+            if {$flag ne "-ref" || $revision ne "fixture"} {error "Unpinned read"}
+            set file [file join $root $path]
+            if {[file type $file] ne "file"} {error "Not a regular file"}
+            set channel [open $file rb]
+            try {set bytes [read $channel]} finally {close $channel}
+            if {$mode eq "-binary"} {return $bytes}
+            return [encoding convertfrom -profile strict utf-8 $bytes]
+        }
+        default {error "Unexpected git operation"}
+    }
 }
 set saved [array get ::env]
 set ::env(ENV) LOCAL
@@ -185,6 +208,62 @@ test patch-sync {sync updates rows through package APIs and preserves the websit
     }
 } -result {{wiki blog registry} {Getting started} 1 1 0}
 
+test patch-refresh-registry {Registry-only publication imports file data and search without reading website content} -setup {
+    set added [file join $sourceRegistry registry widget-demo 1.0.0]
+    file mkdir $added
+    set script "#!/bin/sh\r\necho café\r\n"
+    set patch "binary\x00\xff"
+    foreach {filename data} [list ttrek.json {{"description":"Widget demo","scripts":{"demo":{"file":"demo.sh"}}}} \
+            demo.sh [encoding convertto utf-8 $script] change.diff $patch] {
+        set ch [open [file join $added $filename] wb]
+        try {puts -nonewline $ch $data} finally {close $ch}
+    }
+    file rename [file join $patchRoot content] [file join $patchRoot hidden-content]
+} -body {
+    set event {{"source":"ttrek.patch","task":"task_refresh_registry"}}
+    set original [::telemetry::search_snapshot_revision]
+    set result [::tjson::json_to_simple [::site_lambda::handle $event {}]]
+    set revision [::telemetry::search_snapshot_revision]
+    set row [::telemetry::registry_recipe widget-demo 1.0.0]
+    set recipe [::tjson::json_to_simple [dict get $row recipe]]
+    set patches [::tjson::json_to_simple [dict get $row patches]]
+    # File edits and removals must publish even when ttrek.json is unchanged.
+    set ch [open [file join $added demo.sh] wb]
+    try {puts -nonewline $ch {echo updated}} finally {close $ch}
+    file delete [file join $added change.diff]
+    ::site_lambda::handle $event {}
+    set updated [::telemetry::registry_recipe widget-demo 1.0.0]
+    set stable [expr {$revision eq [::telemetry::search_snapshot_revision]}]
+    file delete -force $added
+    ::site_lambda::handle $event {}
+    list [dict get $result completed] [expr {$original ne $revision}] $stable \
+        [expr {[dict get $recipe scripts demo] eq $script}] \
+        [expr {[binary decode base64 [dict get $patches change.diff]] eq $patch}] \
+        [dict get [::tjson::json_to_simple [dict get $updated recipe]] scripts demo] \
+        [::tjson::json_to_simple [dict get $updated patches]] \
+        [::telemetry::registry_recipe widget-demo 1.0.0] \
+        [expr {$original eq [::telemetry::search_snapshot_revision]}] [file exists $lastClone]
+} -cleanup {
+    file rename [file join $patchRoot hidden-content] [file join $patchRoot content]
+    file delete -force [file dirname $added]
+} -result {{registry search} 1 1 1 1 {echo updated} {} {} 1 0}
+
+test patch-refresh-rollback {Search failure rolls back registry withdrawals and keeps the previous snapshot} -setup {
+    file rename [file join $sourceRegistry registry openacs] [file join $sourceRegistry withdrawn]
+    rename ::telemetry::publish_search_snapshot ::telemetry::saved_publish
+    proc ::telemetry::publish_search_snapshot {} {error "Search publication failed"}
+} -body {
+    set before [::telemetry::registry_recipe openacs 5.10.1]
+    set revision [::telemetry::search_snapshot_revision]
+    set code [catch {::site_patch::run task_refresh_registry {}} message]
+    list $code $message [expr {$before ne {} && $before eq [::telemetry::registry_recipe openacs 5.10.1]}] \
+        [expr {$revision eq [::telemetry::search_snapshot_revision]}] [file exists $lastClone]
+} -cleanup {
+    rename ::telemetry::publish_search_snapshot {}
+    rename ::telemetry::saved_publish ::telemetry::publish_search_snapshot
+    file rename [file join $sourceRegistry withdrawn] [file join $sourceRegistry registry openacs]
+} -result {1 {Search publication failed} 1 1 0}
+
 test patch-published-paths {every Markdown document and post keeps its public filename URL} -body {
     set stores [::content_images::database_stores $::telemetry::connection {}]
     foreach {kind collection} {wiki docs blog blog} {
@@ -324,7 +403,7 @@ test patch-initdb-preserves-content {repeated initialization preserves populated
         WHERE domain = 'ttrek.sh' AND path = '/getting-started'
     }
 } -body {
-    set tables [concat {registry_search_snapshot web_wiki_items web_blog_items} [dict keys [::telemetry::table_definitions]]]
+    set tables [concat {registry_search_snapshot package_files web_wiki_items web_blog_items} [dict keys [::telemetry::table_definitions]]]
     set before {}
     foreach table $tables {
         dict set before $table [lsort [::tpersist::_raw $::telemetry::connection "SELECT * FROM $table"]]
@@ -409,21 +488,21 @@ test patch-sync-invalid-registry {A bad recipe rolls back content, recipes and s
     puts $channel {{"scripts":{"broken":{"file":"missing.sh"}}}}
     close $channel
 } -body {
-    set tables {packages registry_search_snapshot web_wiki_items web_blog_items}
+    set tables {packages package_files registry_search_snapshot web_wiki_items web_blog_items}
     set before {}
     foreach table $tables {
         dict set before $table [lsort [::tpersist::_raw $::telemetry::connection "SELECT * FROM $table"]]
     }
-    set code [catch {::site_patch::task_sync_website {}} message]
+    set code [catch {::site_patch::task_sync_website {}} message options]
     foreach table $tables {
         if {[dict get $before $table] ne [lsort [::tpersist::_raw $::telemetry::connection "SELECT * FROM $table"]]} {
             error "Failed sync changed $table"
         }
     }
-    list $code [string match {Recipe script must be a regular file*} $message]
+    list $code [dict get $options -errorcode] [file exists $lastClone]
 } -cleanup {
     file delete -force [file join $sourceRegistry registry broken]
-} -result {1 1}
+} -result {1 {TTREK GIT REPOSITORY} 0}
 
 test patch-provider-failure {broken installed schema providers fail the task} -setup {
     package require ttrek-web-wiki 5.1.3
@@ -532,8 +611,8 @@ if {$schema ne {}} {::tpersist::_raw $::telemetry::connection "DROP SCHEMA $sche
 ::telemetry::close
 array unset ::env
 array set ::env $saved
-rename ::tgit2::clone {}
-rename ::tgit2::original_clone ::tgit2::clone
+rename ::ttrek::web::git::dispatch {}
+rename ::ttrek::web::git::native_dispatch ::ttrek::web::git::dispatch
 removeDirectory patch-registry
 removeDirectory patch-site
 set failed $::tcltest::numTests(Failed)

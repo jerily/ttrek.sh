@@ -51,7 +51,7 @@ test site-forum-2 {startup is read-only; explicit patch sync grants and revokes 
     list $before [dict get $result ok] $granted [dict get $queue statusCode] \
         [::ttrek::web::user::permissions $store $uid] \
         [dict get [$::site::router dispatch [dict merge $signed {path /forum/moderation}]] statusCode]
-} -result {{} 1 {admin_dashboard.manage blog.edit forum.moderate request_monitor.view users.manage wiki.edit} 200 {} 403}
+} -result {{} 1 {admin_dashboard.manage blog.edit forum.moderate git.sync request_monitor.view users.manage wiki.edit} 200 {} 403}
 
 test site-forum-3 {forum settings reach forms and HTTP requests cannot invoke maintenance} -body {
     set response [$::site::router dispatch [dict merge $signed {path /forum/new}]]
@@ -68,16 +68,18 @@ test site-users-admin {The account overview leads administrators to the protecte
     set account [::site::dispatch $::site::router [dict merge $signed {path /user}]]
     set dashboard [::site::dispatch $::site::router [dict merge $signed {path /admin}]]
     set page [::site::dispatch $::site::router [dict merge $signed {path /user/admin/users}]]
-    set html [dict get $dashboard body]
+    set directory [::site::dispatch $::site::router [dict merge $signed {path /admin/widgets/user/manage_accounts queryString sort=registered}]]
+    set html [dict get $directory body]
     dict set ::site::settings account access groups admin {}
     ::site_lambda::handle {{"source":"ttrek.patch","task":"task_sync_access"}} {}
     list [string match {*href="/admin">Admin dashboard*} [dict get $account body]] \
-        [string match {*class="user-admin"*href="/admin?sort=registered"*} $html] \
-        [dict get $page statusCode] [::responses::header $dashboard Cache-Control] \
+        [string match {*href="/admin/widgets/user/manage_accounts"*Manage Users*} [dict get $dashboard body]] \
+        [string match {*href="/admin">Back to dashboard*class="user-admin"*href="/admin/widgets/user/manage_accounts?sort=registered" aria-current="page"*} $html] \
+        [dict get $page statusCode] [::responses::header $directory Cache-Control] \
         [string match {*m•••@example.com*} $html] [string match {*Authenticator / MFA*} $html] \
         [string match {*pure-menu-link">Forum*} $html] \
         [dict get [::site::dispatch $::site::router [dict merge $signed {path /admin}]] statusCode]
-} -result {1 1 404 no-store 1 1 1 403}
+} -result {1 1 1 404 no-store 1 1 1 403}
 
 test site-package-cdn {Forum, editor and admin pages use stable CloudFront assets with an allowed CSP origin} -setup {
     set originalSettings $::site::settings
@@ -99,7 +101,7 @@ test site-package-cdn {Forum, editor and admin pages use stable CloudFront asset
     set editor [dict keys [::assets::package_files] */markdown-editor.*]
     if {[llength $editor] != 2} {error "Expected editor stylesheet and module"}
     set admin /v1/pkg/ttrek-web-user/[package provide ttrek-web-user]/assets/admin.css
-    foreach {path assets} [list /forum $forum /forum/new [linsert $editor 0 $forum] /admin $admin] {
+    foreach {path assets} [list /forum $forum /forum/new [linsert $editor 0 $forum] /admin/widgets/user/manage_accounts $admin] {
         set response [::site::dispatch $::site::router [dict merge $signed [dict create path $path]]]
         set html [dict get $response body]
         lappend checks [expr {[dict get $response statusCode] == 200}]

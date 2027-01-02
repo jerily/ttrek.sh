@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "tables": [
+    {
+      "name": "package_files",
+      "columns": {
+        "pkg_id": {"type": "integer", "not_null": true},
+        "filename": {"type": "varchar", "length": 255, "not_null": true},
+        "content": {"type": "binary", "not_null": true}
+      },
+      "primary_key": ["pkg_id", "filename"],
+      "foreign_keys": [
+        {"columns": ["pkg_id"], "table": "packages", "referenced_columns": ["pkg_id"]}
+      ]
+    }
+  ]
+}

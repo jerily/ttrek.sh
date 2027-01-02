@@ -305,6 +305,77 @@ test metadata-languages-invalid {Invalid language metadata leaves the published 
     file delete -force [file join $public language-fixture]
 } -result {1 1}
 
+test metadata-large-recipe {Repeated commands share a single file across refresh, batch reads and restore} -setup {
+    set path [recipe $public demos 1.0.0 {
+        dependencies {M {tcl {S ^9.1.0}}}
+        scripts {M {
+            demo {M {file {S demo.sh}}}
+            demo-extra {M {file {S demo.sh} args {L {{S extra}}}}}
+        }}
+    }]
+    set body "# [string repeat λ 17000]\necho ok\n"
+    set file [open [file join [file dirname $path] demo.sh] wb]
+    try {puts -nonewline $file [encoding convertto utf-8 $body]} finally {close $file}
+} -body {
+    ::telemetry::sync_registry_metadata $public $private
+    set json [dict get [::telemetry::registry_recipe demos 1.0.0] recipe]
+    set scripts [dict get [::tjson::json_to_simple $json] scripts]
+    ::telemetry::sync_registry_metadata $public $private
+    set batch [::telemetry::registry_batch_rows {name version pkg_id recipe patches} {} {{demos 1.0.0}}]
+    set compact [lindex [::telemetry::rows [::telemetry::registry_query {pkg_id recipe} demos 1.0.0]] 0]
+    set files [::telemetry::rows [db_where [db_select package_files] \
+        [db_eq [db_col pkg_id] [db_value [dict get $compact pkg_id] -type integer]]]]
+    set archive [file join $work catalog.jsonl.gz]
+    db_export_jsonl $::telemetry::connection $archive -gzip true
+    set original $::telemetry::connection
+    set ::telemetry::connection [db_connect -database :memory: -autobegin false]
+    try {
+        db_import_jsonl $::telemetry::connection $archive
+        set restored [::telemetry::registry_recipe demos 1.0.0]
+    } finally {
+        db_disconnect $::telemetry::connection
+        set ::telemetry::connection $original
+    }
+    list [expr {[string length [encoding convertto utf-8 $json]] > 65535}] \
+        [expr {[dict get $scripts demo] eq $body}] \
+        [expr {[dict get $scripts demo-extra] eq "set -- 'extra' \"\$@\"\n$body"}] \
+        [expr {[dict get [lindex $batch 0] recipe] eq $json}] \
+        [::telemetry::registry_versions demos] [dict get [::tjson::json_to_simple [dict get $compact recipe]] scripts demo file] \
+        [llength $files] [expr {[dict get $restored recipe] eq $json}]
+} -cleanup {
+    file delete -force [file join $public demos]
+} -result {1 1 1 1 {1.0.0 {M {tcl {S ^9.1.0}}}} demo.sh 1 1}
+
+::tcltest::testConstraint sqlite [expr {!$postgres}]
+test metadata-legacy-files {Refresh repairs oversized inline rows that used to block a whole backup} -constraints sqlite -setup {
+    set path [recipe $public old 1.0.0 {scripts {M {one {M {file {S run.sh}}} two {M {file {S run.sh}}}}}}]
+    set body [string repeat x 34000]
+    set file [open [file join [file dirname $path] run.sh] wb]
+    try {puts -nonewline $file $body} finally {close $file}
+    ::telemetry::sync_registry_metadata $public
+    set old [::telemetry::registry_recipe old 1.0.0]
+    set id [dict get [lindex [::telemetry::rows [::telemetry::registry_query pkg_id old 1.0.0]] 0] pkg_id]
+    # Recreate an earlier installation without package_files or the portable
+    # TEXT check. Only this fixture writes an oversized legacy value.
+    set db $::telemetry::connection
+    db_drop_table $db package_files
+    ::tpersist::_raw $db {PRAGMA ignore_check_constraints = ON}
+    try {
+        db_execute $db [db_where [db_values [db_update packages] $old] [db_eq [db_col pkg_id] [db_value $id -type integer]]]
+    } finally {::tpersist::_raw $db {PRAGMA ignore_check_constraints = OFF}}
+} -body {
+    set archive [file join $work legacy.jsonl.gz]
+    catch {db_export_jsonl $db $archive} message
+    ::telemetry::initdb
+    set before [::telemetry::registry_recipe old 1.0.0]
+    ::telemetry::sync_registry_metadata $public
+    set after [::telemetry::registry_recipe old 1.0.0]
+    set counts [db_export_jsonl $db $archive]
+    list $message [expr {$before eq $old && $after eq $old}] [dict get $counts package_files]
+} -cleanup {
+    file delete -force [file join $public old]
+} -result {{packages.recipe exceeds 65535 UTF-8 bytes} 1 1}
+
 ::telemetry::close
 if {$postgres} {
     $admin allrows "DROP SCHEMA $schema CASCADE"

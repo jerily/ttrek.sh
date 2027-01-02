@@ -121,6 +121,8 @@ proc ::telemetry::initdb {} {
     transaction {
         # Defaults preserve legacy IDs and keep unpublished recipes unlisted.
         db_apply_schema $connection [file join $schema_dir telemetry.json] -additive true
+        # Kept outside the fixed table list used by legacy v1 telemetry restores.
+        db_apply_schema $connection [file join $schema_dir registry-files.json] -additive true
         init_search_snapshot
         lock_search_snapshot
         # Store the initial legacy publication estimate directly in the dates;
@@ -186,7 +188,6 @@ proc ::telemetry::ensure_row {table key values {extra {}}} {
 # Read and validate every recipe before writing. Registry paths are explicit so
 # private registries can be imported locally without being bundled on the site.
 proc ::telemetry::sync_registry_metadata {args} {
-    variable connection
     package require tjson
     set catalog {}
     foreach directory $args {
@@ -197,28 +198,38 @@ proc ::telemetry::sync_registry_metadata {args} {
                 fconfigure $channel -encoding utf-8
                 ::tjson::parse [read $channel] spec
             } finally {::close $channel}
-            if {![::tjson::is_object $spec]} {error "Expected a recipe object in $path"}
-            set metadata [::registry_metadata::payload $spec $path]
-            foreach field {tags languages} {
-                set values {}
-                if {[::tjson::has_object_item $spec $field]} {
-                    set values [::registry_metadata::$field [::tjson::to_typed [::tjson::get_object_item $spec $field]] $path]
-                }
-                dict set metadata $field [::tjson::typed_to_json [list L [lmap value $values {list S $value}]]]
-            }
-            foreach field {description url license} {
-                if {![::tjson::has_object_item $spec $field]} continue
-                set item [::tjson::get_object_item $spec $field]
-                if {![::tjson::is_string $item]} {error "$field must be a string in $path"}
-                dict set metadata $field [::tjson::get_valuestring $item]
-            }
             set version [file tail [file dirname $path]]
             set name [file tail [file dirname [file dirname $path]]]
             set key [list $name $version]
             if {[dict exists $catalog $key]} {error "Duplicate registry package: $name@$version"}
-            dict set catalog $key $metadata
+            set patches [glob -nocomplain -types f -directory [file dirname $path] *.diff]
+            dict set catalog $key [::registry_metadata::recipe $spec $path ::registry_metadata::local_file $patches]
         }
     }
+    apply_registry_metadata $catalog
+}
+
+# A script or patch can change independently of its ttrek.json.
+proc ::telemetry::sync_package_files {pkg_id previous files} {
+    variable connection
+    set id [db_value $pkg_id -type integer]
+    dict for {filename bytes} $previous {
+        if {[dict exists $files $filename] && [dict get $files $filename] eq $bytes} {
+            dict unset files $filename
+            continue
+        }
+        db_execute $connection [db_where [db_delete package_files] [db_and \
+            [db_eq [db_col pkg_id] $id] [db_eq [db_col filename] [db_value $filename -type text]]]]
+    }
+    dict for {filename bytes} $files {
+        set values [dict create pkg_id $id filename [db_value $filename -type text] content [db_value $bytes -type binary]]
+        db_execute $connection [db_values [db_insert package_files] $values -expressions]
+    }
+}
+
+# Reconcile a complete, validated publication from either Git or local directories.
+proc ::telemetry::apply_registry_metadata {catalog} {
+    variable connection
     transaction {
         # Avoid rewriting unchanged catalog rows during repeated syncs.
         lock_search_snapshot
@@ -233,8 +244,14 @@ proc ::telemetry::sync_registry_metadata {args} {
         foreach row [rows $query] {
             dict set existing [list [dict get $row name] [dict get $row version]] $row
         }
+        set previous {}
+        foreach row [rows [db_select package_files]] {
+            dict set previous [dict get $row pkg_id] [dict get $row filename] [dict get $row content]
+        }
         dict for {key metadata} $catalog {
             lassign $key name version
+            set files [dict get $metadata files]
+            dict unset metadata files
             if {[dict exists $existing $key]} {
                 set row [dict get $existing $key]
                 set changes {}
@@ -250,7 +267,6 @@ proc ::telemetry::sync_registry_metadata {args} {
                         dict set changes $field [db_value $value -type text]
                     }
                 }
-                if {![dict size $changes]} continue
                 set pkg_id [dict get $row pkg_id]
             } else {
                 set name_id [ensure_row package_names pkg_name_id [dict create name [db_value $name -type text]]]
@@ -262,8 +278,9 @@ proc ::telemetry::sync_registry_metadata {args} {
                         [dict exists $published_names $name] && [dict get $published_names $name] > 0
                     }] -type integer]]
                 dict for {field value} $metadata {dict set changes $field [db_value $value -type text]}
-                if {![dict size $changes]} continue
             }
+            sync_package_files $pkg_id [dict getdef $previous $pkg_id {}] $files
+            if {![dict size $changes]} continue
             db_execute $connection [db_where [db_values [db_update packages] $changes -expressions] \
                 [db_eq [db_col pkg_id] [db_value $pkg_id -type integer]]]
             ::tpersist::_raw $connection {
@@ -333,11 +350,11 @@ proc ::telemetry::registry_versions {name} {
 # Read one version’s registry recipe from SQL.
 proc ::telemetry::registry_recipe {name version} {
     if {$version eq {}} {return {}}
-    set row [lindex [rows [registry_query {recipe patches} $name $version]] 0]
+    set row [lindex [registry_batch_rows {recipe patches} {} [list [list $name $version]]] 0]
     if {$row ne {} && [dict get $row recipe] eq {{}}} {
         error "Registry recipes need task_sync_website after schema migration"
     }
-    return $row
+    return [dict remove $row pkg_id]
 }
 
 # Validate and normalize the shared OS/architecture dimension.
@@ -493,8 +510,18 @@ source [file join [file dirname [info script]] search-store.tcl]
 
 # Query only published rows and match the exact requested name/version pairs.
 proc ::telemetry::registry_batch_rows {columns names {pairs {}}} {
+    # Fetch full recipes and their files in one consistent read. Metadata,
+    # checksum and dependency queries need only the compact recipe.
+    set withFiles [expr {"patches" in $columns}]
+    if {$withFiles} {
+        set columns [lsearch -all -inline -not -exact $columns pkg_id]
+        lappend columns [db_col pkg_id -table packages] filename content
+    }
     set query [db_join [db_select packages -columns $columns] package_names \
         -expr {packages.pkg_name_id = package_names.pkg_name_id}]
+    if {$withFiles} {
+        set query [db_join $query package_files -expr {packages.pkg_id = package_files.pkg_id} -type left]
+    }
     if {[llength $pairs]} {
         set predicates {}
         foreach pair $pairs {
@@ -506,5 +533,19 @@ proc ::telemetry::registry_batch_rows {columns names {pairs {}}} {
     } else {
         set filter [db_in [db_col name] [lmap name $names {db_value $name -type text}]]
     }
-    return [rows [db_where $query [db_and $filter [db_eq [db_col listed] [db_value 1 -type integer]]]]]
+    set result [rows [db_where $query [db_and $filter [db_eq [db_col listed] [db_value 1 -type integer]]]]]
+    if {!$withFiles} {return $result}
+    set packages {}
+    set files {}
+    foreach row $result {
+        set id [dict get $row pkg_id]
+        dict set packages $id [dict remove $row filename content]
+        if {[dict exists $row filename]} {
+            dict set files $id [dict get $row filename] [dict get $row content]
+        }
+    }
+    dict for {id entries} $files {
+        dict set packages $id [::registry_metadata::expand [dict get $packages $id] $entries]
+    }
+    return [dict values $packages]
 }

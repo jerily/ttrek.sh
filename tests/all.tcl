@@ -725,7 +725,7 @@ test registry-script-files-2 {Reject missing files, paths and invalid reference 
     foreach reference [list {M {}} {M {file {N 42}}} {M {file {S demo.sh} extra {B true}}} \
             {M {file {S missing.sh}}} {M {file {S ../outside.sh}}} \
             {M {file {S /etc/passwd}}} {M {file {S .}}} {M {file {S ..}}}] {
-        lappend errors [catch {::registry_metadata::resolve_scripts [list M [list demo $reference]] $recipe_dir}]
+        lappend errors [catch {::registry_metadata::script_files [list M [list demo $reference]] $recipe_dir}]
     }
     set errors
 } -result {1 1 1 1 1 1 1 1}
@@ -751,7 +751,7 @@ test registry-package-files-2 {Reject invalid package names and package-relative
         {M {package {S <self>} file {S ../outside}}}
         {M {package {S <self>} file {S /outside}}}
     } {
-        lappend errors [catch {::registry_metadata::resolve_scripts [list M [list demo $ref]] $recipe_dir}]
+        lappend errors [catch {::registry_metadata::script_files [list M [list demo $ref]] $recipe_dir}]
     }
     set errors
 } -result {1 1 1 1 1}
@@ -765,7 +765,7 @@ test registry-script-files-3 {Reject symbolic links, directories and NUL bytes} 
 } -body {
     set errors {}
     foreach filename {linked.sh folder.sh nul.sh} {
-        lappend errors [catch {::registry_metadata::resolve_scripts \
+        lappend errors [catch {::registry_metadata::script_files \
             [list M [list demo [list M [list file [list S $filename]]]]] $recipe_dir}]
     }
     set errors
@@ -800,12 +800,14 @@ for arg do printf '%s\n' "$arg"; done
 
 test registry-script-args-2 {Empty presets preserve bytes and scripts can omit a shebang or final newline} -body {
     set reference {M {file {S args.sh} args {L {}}}}
-    lassign [::registry_metadata::resolve_scripts [list M [list demo $reference]] $recipe_dir] type scripts
+    set inputs [list M [list demo $reference]]
+    lassign [::registry_metadata::resolve_scripts $inputs [::registry_metadata::script_files $inputs $recipe_dir]] type scripts
     set results [list [expr {[lindex [dict get $scripts demo] 1] eq $script_body}]]
     foreach content [list {printf '%s\n' "$@"} {#!/bin/sh}] {
         writeFile [file join $recipe_dir plain.sh] $content
         set reference {M {file {S plain.sh} args {L {{S plain}}}}}
-        lassign [::registry_metadata::resolve_scripts [list M [list demo $reference]] $recipe_dir] type scripts
+        set inputs [list M [list demo $reference]]
+        lassign [::registry_metadata::resolve_scripts $inputs [::registry_metadata::script_files $inputs $recipe_dir]] type scripts
         lappend results [exec sh -c [lindex [dict get $scripts demo] 1] -- tail]
     }
     set results
@@ -819,7 +821,7 @@ test registry-script-args-3 {Reject malformed preset arrays and unknown referenc
         {M {file {S args.sh} args {L {{N 1}}}}}
         {M {file {S args.sh} args {L {}} extra {B true}}}
     } {
-        lappend errors [catch {::registry_metadata::resolve_scripts [list M [list demo $reference]] $recipe_dir}]
+        lappend errors [catch {::registry_metadata::script_files [list M [list demo $reference]] $recipe_dir}]
     }
     set errors
 } -result {1 1 1 1}

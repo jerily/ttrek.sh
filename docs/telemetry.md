@@ -163,6 +163,15 @@ tables, views and extension-owned tables are excluded. Unsupported schema featur
 fail the export before upload rather than silently disappearing from the backup.
 See tpersist's `docs/jsonl.md` for the portable schema limits.
 
+An older PostgreSQL `packages.recipe` column can hold expanded scripts larger
+than the 65,535 UTF-8 bytes that `tpersist` accepts for a text field during
+export. This can fail the `backup` phase before S3 upload. After deploying
+the [registry refresh](registry.md#update-package-recipes) code, run
+`task_initdb_website` to create `package_files`, then `task_refresh_registry`
+to replace expanded script bodies with file references. `site.setup` also
+performs both steps. Once the refresh succeeds, run `task_backup_website` and
+verify the dated object in S3. New exports include `package_files` automatically.
+
 The existing TDBC PostgreSQL driver handles maintenance SQL. A dedicated tpersist
 connection owns the export snapshot while the maintenance connection holds the
 advisory lock. Both have bounded statement and lock waits.

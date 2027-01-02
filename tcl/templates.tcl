@@ -160,10 +160,12 @@ proc ::views::validate_all {{monitorMaster request-monitor-master.html.jinja}} {
     package require ttrek-web-widgets
     set registry [::ttrek::web::widgets::Registry new]
     try {
-        foreach {package name} {ttrek-web-user user/manage_accounts ttrek-web-reqmon reqmon/overview} {
+        foreach {package name} {ttrek-web-user user/manage_accounts ttrek-web-reqmon reqmon/overview ttrek-sh-registry registry/manage} {
             $registry register $package {}
             $registry collect $name
         }
+        set name widgets/registry/manage.jinja
+        ::jinja2::validate [dict get [$registry templates] $name] -templates [$registry templates] -path $name
     } finally {$registry destroy}
     return
 }

@@ -1,0 +1,29 @@
+{
+  "format": "ttrek-web-app/1",
+  "package": "ttrek-sh-registry",
+  "summary": "Manage the public package registry from the admin dashboard.",
+  "mount": {
+    "command": "::registry_admin::mount",
+    "prefix": {"option": "-prefix", "default": "/admin/registry", "allowRoot": false},
+    "docs": "../../docs/registry.md"
+  },
+  "inputs": {},
+  "router": {"engine": "tpathexp", "strict": true},
+  "routerMiddleware": [],
+  "routes": [
+    {
+      "id": "refresh_registry", "summary": "Refresh the public registry and search index.",
+      "methods": ["POST"], "path": "/refresh", "handler": ["::registry_admin::refresh"],
+      "access": {"permission": "git.sync"}
+    }
+  ],
+  "widgets": {
+    "namespace": "registry",
+    "elements": {
+      "manage": {
+        "template": "manage.html.jinja", "access": {"permission": "git.sync"},
+        "prepare": ["::registry_admin::prepare", {"bind": "config"}]
+      }
+    }
+  }
+}

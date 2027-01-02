@@ -20,6 +20,8 @@ proc ::site_lambda::initialize {root} {
     variable maintenanceSecrets
     source [file join $root tcl config.tcl]
     set loading [::app_config::loading]
+    package require ttrek-web-git 0.3.0
+    ::ttrek::web::git::limits
     source [file join $root tcl site.tcl]
     source [file join $root tcl patch.tcl]
     if {[::app_config::mode] eq "LOCAL"} {
@@ -51,6 +53,7 @@ proc ::site_lambda::initialize {root} {
         dict set settings assets_endpoint $::env(TTREK_LOCAL_S3_ENDPOINT)
     }
     dict set settings account [::app_config::account $config $root $dataDirectory]
+    dict set settings registry_refresh_async [expr {[::app_config::mode] eq "PROD"}]
     dict set settings forum [::app_config::forum $config]
     dict set settings package_tracker [::app_config::package_tracker $config]
     set maintenanceSettings [::app_config::telemetry $config $root $dataDirectory]

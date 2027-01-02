@@ -167,8 +167,10 @@ The `reqmon/overview` widget renders minute and hour averages and the 100 most
 recent completions at `/request-monitor` and `/request-monitor/recent`. Both
 routes require `request_monitor.view`. The host renders the trusted widget
 fragment in `[request_monitor] master_template`. The default template is
-`www/request-monitor-master.html.jinja`. Administrators use the same widget
-registry for `user/manage_accounts` on `/admin`, gated by `users.manage`.
+`www/request-monitor-master.html.jinja`. On `/admin`, the **Manage Users** card
+links to the `user/manage_accounts` widget at `/admin/widgets/user/manage_accounts`
+for users with `users.manage`. The `registry/manage` widget renders the
+[Refresh Registry](registry.md#update-package-recipes) button for users with `git.sync`.
 
 The shared footer links to the CLI source and public registry. Administrators
 can open Request Monitor from **Account → Admin dashboard**.

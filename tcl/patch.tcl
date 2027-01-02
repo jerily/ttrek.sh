@@ -8,9 +8,21 @@
 # requests retain their HTTP envelope and cannot select this dispatch path.
 namespace eval ::site_patch {}
 source [file join [file dirname [info script]] key-migration.tcl]
+
+# Only server-selected tasks are sent to the deployed alias. Never forward a
+# request body or a user-supplied task name.
+proc ::site_patch::enqueue {task} {
+    package require pure-tcl-aws-lambda 1.0.0
+    set payload [::tjson::typed_to_json [list M [dict create source {S ttrek.patch} task [list S $task]]]]
+    set client [::aws::lambda::create [dict create region $::env(AWS_REGION)]]
+    try {
+        $client invoke_function "$::env(AWS_LAMBDA_FUNCTION_NAME):DEFAULT" $payload Event
+    } finally {$client destroy}
+}
+
 # Execute the selected maintenance operation with validated settings.
 proc ::site_patch::run {task context} {
-    if {$task ni {site.setup task_initdb_website task_sync_website task_publish_search task_prune_accounts task_sync_access task_migrate_user_ids task_refresh_package_tracker task_backup_website task_process_email_queue}} {error "Unknown patch task"}
+    if {$task ni {site.setup task_initdb_website task_sync_website task_refresh_registry task_publish_search task_prune_accounts task_sync_access task_migrate_user_ids task_refresh_package_tracker task_backup_website task_process_email_queue}} {error "Unknown patch task"}
     set started [clock clicks -milliseconds]
     set status error
     log patch_task_start $task
@@ -149,9 +161,7 @@ proc ::site_patch::sync_website {{stepsVar {}}} {
     set root [dict get $settings rootdir]
     set images [dict get $settings content_images]
     set stores [::content_images::database_stores $::telemetry::connection $images]
-    package require tgit2 0.1.0
     set work [file tempdir]
-    set registry [file join $work registry]
     try {
         step content {
             if {[::app_config::mode] eq "PROD"} {
@@ -160,23 +170,32 @@ proc ::site_patch::sync_website {{stepsVar {}}} {
                 ::content_images::stage $root $images $work
             }
         } $task
-        step registry {
-            file mkdir $registry
-            ::tgit2::clone -depth 1 https://github.com/jerily/ttrek-registry.git $registry
-            if {![llength [glob -nocomplain -directory $registry -types f */*/ttrek.json]]} {
-                error "The public registry contains no recipes"
-            }
-            ::telemetry::transaction {
-                ::telemetry::lock_search_snapshot
-                foreach {kind directory} {wiki docs blog blog} {
-                    dict set counts $kind [::ttrek::web::${kind}::sync [dict get $stores $kind] [file join $work $directory]]
-                }
-                ::telemetry::sync_registry_metadata $registry
-                ::telemetry::publish_search_snapshot
-            }
-        } $task
+        step registry {set counts [sync_registry $stores $work]} $task
         return $counts
     } finally {file delete -force $work}
+}
+
+proc ::site_patch::task_refresh_registry {context} {
+    sync_registry
+    return {registry search}
+}
+
+# Full website sync includes staged content in the same publication. A dashboard
+# refresh only needs the public catalog and its corresponding search snapshot.
+proc ::site_patch::sync_registry {{stores {}} {work {}}} {
+    set catalog [::registry_metadata::public_catalog]
+    set counts {}
+    ::telemetry::transaction {
+        ::telemetry::lock_search_snapshot
+        if {$stores ne {}} {
+            foreach {kind directory} {wiki docs blog blog} {
+                dict set counts $kind [::ttrek::web::${kind}::sync [dict get $stores $kind] [file join $work $directory]]
+            }
+        }
+        ::telemetry::apply_registry_metadata $catalog
+        ::telemetry::publish_search_snapshot
+    }
+    return $counts
 }
 
 # Publish database edits or restored metadata without reimporting recipe files.

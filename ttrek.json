@@ -94,7 +94,7 @@
   },
   "dependencies": {
     "tcl": "^9.1.0",
-    "tgit2": "^0.1.0",
+    "ttrek-web-git": "=0.3.0",
     "jinja2-tcl": "^0.2.0",
     "tink-tcl": "^20240704.0.3",
     "tjson": "^1.0.30",

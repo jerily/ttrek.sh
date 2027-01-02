@@ -5,17 +5,23 @@
         <a href="{{ prefix }}">Back to account</a>
         <h1>Admin dashboard</h1>
     </header>
-    {% if can_view_monitor %}
-    <nav class="admin-tools" aria-label="Admin tools">
+    {% if can_manage_users or can_view_monitor or can_refresh_registry %}
+    <div class="admin-tools">
+        {% if can_manage_users %}
+        <a class="admin-tool admin-tool-users" href="/admin/widgets/user/manage_accounts">
+            <h2>Manage Users</h2>
+            <p>View registered users, sign-in activity, and group memberships.</p>
+        </a>
+        {% endif %}
+        {% if can_view_monitor %}
         <a class="admin-tool" href="/request-monitor">
             <h2>Request Monitor</h2>
             <p>See average response times and the last 100 completed requests.</p>
         </a>
-    </nav>
-    {% endif %}
-    {% if can_manage_users %}
-    {{ directory | safe }}
-    {% elif not can_view_monitor %}
+        {% endif %}
+        {% if can_refresh_registry %}{{ registry | safe }}{% endif %}
+    </div>
+    {% else %}
     <p class="admin-tools-empty">Your account has dashboard access. No tools are assigned yet.</p>
     {% endif %}
 </main>

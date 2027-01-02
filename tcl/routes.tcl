@@ -7,6 +7,7 @@
 # Shared by the direct HTTP server and the Lambda HTTP-event adapter.
 set routes {
     GET /admin ::accounts::dashboard get_admin_dashboard
+    GET /admin/widgets/user/manage_accounts ::accounts::dashboard get_manage_accounts
     GET /request-monitor ::site_monitor::overview get_request_monitor
     GET /request-monitor/ ::site_monitor::overview get_request_monitor
     GET /request-monitor/recent ::site_monitor::overview get_request_monitor

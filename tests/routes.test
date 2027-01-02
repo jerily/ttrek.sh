@@ -16,7 +16,8 @@ test routes-covered {The explicit manifest covers main, account, forum, nested c
         POST /registry/batch/packages POST /registry/batch/plan POST /telemetry/collect/batch
         GET /registry/search GET /registry/autocomplete POST /telemetry/register/example
         POST /telemetry/collect/tcl/9.1.0 GET /docs GET /docs/ GET /docs/nested/path GET /blog GET /blog/post
-        GET /admin HEAD /admin GET /user GET /user/ GET /user/_assets/account.css GET /user/_assets/account.js GET /_ttrek/components/icon.svg GET /user/profile POST /user/profile
+        GET /admin HEAD /admin GET /admin/widgets/user/manage_accounts HEAD /admin/widgets/user/manage_accounts POST /admin/registry/refresh
+        GET /user GET /user/ GET /user/_assets/account.css GET /user/_assets/account.js GET /_ttrek/components/icon.svg GET /user/profile POST /user/profile
         GET /user/login POST /user/login GET /user/register POST /user/register
         GET /user/google/link HEAD /user/google/link POST /user/google/start GET /user/google/callback HEAD /user/google/callback POST /user/google/unlink
         GET /user/email-login POST /user/email-login GET /user/email-login/verify POST /user/email-login/verify
@@ -39,8 +40,9 @@ test routes-covered {The explicit manifest covers main, account, forum, nested c
 
 test routes-no-catchall {Unknown root paths and methods no longer reach Lambda} -body {
     list [dict get [$router match GET /not-a-site-route] statusCode] \
-        [dict get [$router match POST /packages] statusCode]
-} -result {404 405}
+        [dict get [$router match POST /packages] statusCode] \
+        [dict get [$router match GET /admin/registry/refresh] statusCode]
+} -result {404 405 405}
 
 $router destroy
 set failed $::tcltest::numTests(Failed)
