@@ -1,0 +1,10 @@
+<section class="admin-tool admin-registry" aria-labelledby="registry-title">
+    <h2 id="registry-title">Package Registry</h2>
+    <p>Update the catalog and search index from the public registry on GitHub.</p>
+    <form method="post" action="/admin/registry/refresh">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit">Refresh Registry</button>
+    </form>
+    <p id="registry-queued" role="status">Registry refresh queued.</p>
+    <p id="registry-refreshed" role="status">Registry and search index refreshed.</p>
+</section>

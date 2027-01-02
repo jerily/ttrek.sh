@@ -77,12 +77,7 @@ proc ::accounts::has_cookie {request} {
 
 # Wake the deployed Lambda alias asynchronously after SQS has accepted an email.
 proc ::accounts::email_queued {queueUrl} {
-    package require pure-tcl-aws-lambda 1.0.0
-    set client [::aws::lambda::create [dict create region $::env(AWS_REGION)]]
-    try {
-        $client invoke_function "$::env(AWS_LAMBDA_FUNCTION_NAME):DEFAULT" \
-            {{"source":"ttrek.patch","task":"task_process_email_queue"}} Event
-    } finally {$client destroy}
+    ::site_patch::enqueue task_process_email_queue
 }
 
 # Check the live grant for protected monitor routes.
@@ -103,7 +98,7 @@ proc ::accounts::monitor_authorize {context request} {
     return $request
 }
 
-# Render through the same permission-aware registry for both admin tools.
+# Render through the same permission-aware registry for all admin tools.
 proc ::accounts::widget {package service name request context} {
     package require ttrek-web-widgets 0.2.1
     set registry [::ttrek::web::widgets::Registry new [list ::ttrek::web::user::widget_access [ensure]]]
@@ -127,17 +122,31 @@ proc ::accounts::dashboard {context request} {
         return [::ttrek::web::core::response 403 Forbidden text/plain]
     }
     set manage [::ttrek::web::user::permission_granted $grants users.manage]
+    if {[dict get $context route_name] eq "get_manage_accounts"} {
+        if {!$manage} {return [::ttrek::web::core::response 403 Forbidden text/plain]}
+        return [manage_accounts $mount $request $context]
+    }
+
+    set refresh [::ttrek::web::user::permission_granted $grants git.sync]
     set fields [dict create title {S {Admin dashboard}} prefix [list S [dict get $mount -prefix]] \
         can_view_monitor [list BOOL [::ttrek::web::user::permission_granted $grants request_monitor.view]] \
-        can_manage_users [list BOOL $manage]]
-    if {$manage} {
-        try {
-            dict set fields directory [widget ttrek-web-user $mount user/manage_accounts $request $context]
-        } trap {WEB USER} {message options} {
-            return [::ttrek::web::core::response [lindex [dict get $options -errorcode] 2] $message text/plain]
-        }
+        can_manage_users [list BOOL $manage] can_refresh_registry [list BOOL $refresh]]
+    if {$refresh} {
+        dict set fields registry [widget ttrek-sh-registry $mount registry/manage $request $context]
     }
     return [::ttrek::web::core::response 200 [::views::render admin-dashboard.html.jinja $fields]]
+}
+
+# The detail page owns the title and keeps sort and pagination links on this URL.
+proc ::accounts::manage_accounts {mount request context} {
+    dict set context placement_href [dict get $request path]
+    try {
+        set directory [widget ttrek-web-user $mount user/manage_accounts $request $context]
+    } trap {WEB USER} {message options} - trap {WEB CORE} {message options} {
+        return [::ttrek::web::core::response [lindex [dict get $options -errorcode] 2] $message text/plain]
+    }
+    set fields [dict create title {S {Manage Users}} directory $directory]
+    return [::ttrek::web::core::response 200 [::views::render admin-users.html.jinja $fields]]
 }
 
 # Fill the shared layout from this request's session, including a newly rotated cookie.

@@ -7,6 +7,7 @@
 package require twebserver
 source [file join [file dirname [info script]] config.tcl]
 source [file join [file dirname [info script]] site.tcl]
+source [file join [file dirname [info script]] patch.tcl]
 set settings [::twebserver::get_config_dict]
 # Each worker registers routes now and opens SQL on first use, as in Lambda.
 try {

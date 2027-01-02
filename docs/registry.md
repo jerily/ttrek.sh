@@ -6,8 +6,10 @@ The public package catalog lives independently in
 [jerily/ttrek-registry](https://github.com/jerily/ttrek-registry).
 CodeBuild runs `ttrek sync` into `build/public-registry` before installing
 dependencies. The private registry supplies build tools, followed by this public
-checkout for public packages. Each website sync uses `tgit2` to clone the public
-registry over HTTPS at depth 1. The temporary checkout is removed after sync.
+checkout for public packages. Website sync and dashboard refresh use
+`ttrek-web-git` to clone the public registry over HTTPS at depth 1. Both read
+recipes, scripts and patches from the same commit and remove the temporary
+bare repository after reading it.
 
 Recipes carry a top-level `description`, optional `tags`, project `url`, and SPDX `license` string.
 The package overview shows the latest version's description, HTTP(S) project link, and license when present.
@@ -16,12 +18,15 @@ counts of machines downloading recipes or reporting install attempts. The
 [Package Tracker](package-tracker.md) provides New, Recently Updated, Popular,
 and Trending rankings at `/packages/tracker`, with a summary on `/packages`.
 
-The manual `task_sync_website` invocation (`sync-local` for the local Lambda)
-imports the freshly cloned registry into the telemetry `packages` table. It stores
-`description`, `url`, `license`, JSON `tags` and `languages`, the complete recipe JSON with resolved
-scripts, and base64 patch bytes per version. Dependencies, conditional USE flags
-and platform-specific build instructions remain in the stored recipe.
-Package names are stored in `package_names`.
+Both `task_refresh_registry` and `task_sync_website` store one row per version
+in `packages`. It contains `description`, `url`, `license`, JSON `tags` and
+`languages`, and the recipe JSON with its original script references and
+arguments. Package names are stored in `package_names`. The `package_files`
+table stores the bytes of each referenced script and each `.diff` patch once
+per `(pkg_id, filename)`. Multiple commands can share a file without duplicating
+its contents in the recipe. Single and batch requests read the recipe and
+its files together, expand scripts and return base64 patch bytes.
+
 Schema upgrades belong to `task_initdb_website`, independently of synchronization. Repeated imports
 update changed metadata without replacing package IDs or installation history;
 unchanged rows are not rewritten. Missing descriptions/URLs/licenses preserve existing values and
@@ -47,21 +52,31 @@ imported only when their directory is explicitly supplied.
 
 ## Update package recipes
 
-Make package changes in `jerily/ttrek-registry` and publish them there first.
-Invoke `task_sync_website` to publish the updated recipes with the existing Lambda.
+Publish package changes in `jerily/ttrek-registry`, then choose
+**Account → Admin dashboard → Refresh Registry**. The action requires
+`admin_dashboard.manage` and `git.sync`. Add `git.sync` to any custom admin
+permission list and run `task_sync_access` or `site.setup` after deployment.
+Locally, run `ttrek run -script sync-access-local`.
+
+The deployed Lambda queues `task_refresh_registry`. Check its `patch_task_end`
+log for completion. The direct server and local Lambda run it synchronously.
+The task publishes recipes and search together and leaves wiki, blog and
+Package Tracker data alone. Use `task_sync_website` to include content changes.
 See [deployment](deployment.md#explicit-website-patch-tasks).
 
-Both modes connect without provisioning or importing data. On upgrade, invoke
-`task_initdb_website` before `task_sync_website` to add and populate the recipe and
-patch columns. Locally, use `initdb-local` and `sync-local`. All public catalog
+Both modes connect without provisioning or importing data. On upgrade, run
+`site.setup`, or run `task_initdb_website` before `task_refresh_registry` to
+create and populate `package_files`. After initialization, old inline scripts and
+patches remain readable until the first refresh replaces them. Locally, use
+`initdb-local` and `sync-local`. All public catalog
 pages and registry APIs read the database. The old `[registry] directory` setting
 is no longer used. The standalone source build keeps its own fixed Tink patch
 inputs under `devops/patches/`.
 
 Recipe scripts use file references, for example
-`"scripts": {"demo": {"file": "demo.sh"}}`. Synchronization reads these UTF-8 files
-and stores their contents as script strings, preserving compatibility with
-installed-script caching. Only regular files directly in the recipe directory
+`"scripts": {"demo": {"file": "demo.sh"}}`. Synchronization validates these UTF-8 files.
+The API returns script strings for installed-script caching.
+Only regular files directly in the recipe directory
 are accepted; paths and symbolic links are rejected. Optional `args` are resolved
 into literal shell arguments before runtime arguments. Inline scripts remain
 accepted for compatibility. Missing referenced files fail the whole sync.

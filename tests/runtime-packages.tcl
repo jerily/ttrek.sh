@@ -13,7 +13,7 @@ if {![llength $packages]} {
         twebserver topenapi jinja2 tjson ttrie ttrigrams valkey tink
         thashlib pure-tcl-oauth2-core pure-tcl-oauth2-client pure-tcl-aws-s3 pure-tcl-aws-kms pure-tcl-aws-ssm tconfig::decrypt tconfig::encrypt
         tratelimit ttrek-web-reqmon ttrek-web-adapters ttrek-web-core ttrek-web-user ttrek-web-forum tcaptcha tclgd pure-tcl-aws-ses pure-tcl-aws-sqs pure-tcl-aws-lambda
-        ttrek-web-widgets ttrek-web-cdn ttrek-web-components ttrek-web-i18n ttrek-web-wiki ttrek-web-blog tgit2 tpersist tpathexp cmark_gfm
+        ttrek-web-widgets ttrek-web-cdn ttrek-web-components ttrek-web-i18n ttrek-web-wiki ttrek-web-blog ttrek-web-git tpersist tpathexp cmark_gfm
         trequests
     }
     if {$production} {
@@ -49,6 +49,7 @@ foreach name $packages {
             ttrek-web-wiki {package require $name 5.1.3}
             ttrek-web-blog {package require $name 4.1.4}
             ttrek-web-core {package require $name 0.3.4}
+            ttrek-web-git {package require $name 0.3.0}
             ttrek-web-user {package require $name 3.0.11}
             ttrek-web-forum {package require $name 2.0.2}
             tcaptcha {package require $name 1.0.0}

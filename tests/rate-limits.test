@@ -44,17 +44,19 @@ $router add {GET POST} /user/two-factor ::ttrek::web::user::two_factor -strict t
 $router add {GET POST} /forum/new ::ttrek::web::forum::new -strict true
 $router add {GET POST} /forum/topic/:id ::ttrek::web::forum::topic -strict true
 $router add {GET POST} /forum/moderate/:kind/:id/:action ::ttrek::web::forum::moderate -strict true
+proc ::registry_admin::refresh {args} {dict create statusCode 200 headers {} body ok}
+::registry_admin::mount $router
 foreach {path name} {/search get_search_page /registry/search get_search /registry/autocomplete get_autocomplete} {
     $router add GET $path ok -strict true -enter_proc [list ::tratelimit::middleware::enter_route $name]
 }
 $router add GET / ok -strict true
 
-test sensitive-limits {Login, account forms, search and forum writes reject request eleven independently for each IP} -body {
+test sensitive-limits {Sensitive routes reject request eleven independently for each IP} -body {
     set checks {}
     foreach {method path} {
         POST /user/login POST /user/register POST /user/verify POST /user/reset POST /user/two-factor
         GET /search GET /registry/search GET /registry/autocomplete POST /forum/new
-        POST /forum/topic/1 POST /forum/moderate/post/1/delete
+        POST /forum/topic/1 POST /forum/moderate/post/1/delete POST /admin/registry/refresh
     } {
         ::tratelimit::init_middleware $policy
         for {set i 0} {$i < 10} {incr i} {

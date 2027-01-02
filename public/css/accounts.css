@@ -51,17 +51,23 @@
 .account-panel .local-code code { display: block; margin-top: .35rem; font-size: 1.15rem; letter-spacing: .15em; }
 .account-panel .qr svg { max-width: 100%; height: auto; }
 .account-dashboard-link { margin: 0 0 1rem; text-align: right; font-weight: 650; }
-.admin-dashboard { max-width: 60rem; }
-.admin-dashboard header > a { font-size: .95rem; }
-.admin-dashboard h1 { margin: .6rem 0 1.75rem; color: #172b46; font-size: clamp(2rem, 5vw, 3rem); line-height: 1.15; letter-spacing: -.04em; }
+.admin-dashboard header > a, .admin-users header > a { font-size: .95rem; }
+.admin-dashboard h1, .admin-users h1 { margin: .6rem 0 1.75rem; color: #172b46; font-size: clamp(2rem, 5vw, 3rem); line-height: 1.15; letter-spacing: -.04em; }
+.admin-users .user-admin { margin: 0; padding: 0; }
 .admin-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1.25rem; }
 .admin-tool, .admin-tools-empty { padding: clamp(1.25rem, 3vw, 2rem); border: 1px solid #d0deeb; border-radius: 14px; background: white; }
 .admin-tool { --accent: #225d98; display: block; border-top: .3rem solid var(--accent); color: #465970; text-decoration: none; box-shadow: 0 4px 18px #172b460a; }
 .admin-tool-users { --accent: #276654; }
 .admin-tool h2 { margin: 0 0 .5rem; color: var(--accent); font-size: 1.35rem; line-height: 1.3; }
 .admin-tool p { margin: 0; }
-.admin-tool:hover, .admin-tool:focus-visible { border-color: var(--accent); box-shadow: 0 6px 20px #172b4614; }
-.admin-tool:hover h2, .admin-tool:focus-visible h2 { text-decoration: underline; }
+a.admin-tool:hover, a.admin-tool:focus-visible { border-color: var(--accent); box-shadow: 0 6px 20px #172b4614; }
+a.admin-tool:hover h2, a.admin-tool:focus-visible h2 { text-decoration: underline; }
+.admin-registry { --accent: #674491; }
+.admin-registry button { margin-top: 1rem; padding: .8rem 1.2rem; border: 0; border-radius: 9px; background: var(--accent); color: white; font: 650 .95rem/1.3 system-ui, sans-serif; cursor: pointer; }
+.admin-registry button:hover { background: #4b326a; }
+.admin-registry button:focus-visible { outline: 3px solid #58aafa; outline-offset: 3px; }
+.admin-registry [role=status] { display: none; margin-top: 1rem; color: var(--accent); font-weight: 600; }
+.admin-registry [role=status]:target { display: block; }
 @media (prefers-reduced-motion: reduce) {
     .account-panel input, .account-panel .account-button { transition: none; }
     .account-button[aria-busy=true]::before { animation: none; }

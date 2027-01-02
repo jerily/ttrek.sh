@@ -343,10 +343,12 @@ test accounts-dashboard-access {Dashboard access and individual tool links follo
         set ::accountstest::lambdaVersion $version
         set ::accountstest::cookie {}
         foreach method {GET HEAD} {
-            if {[::accountstest::request $method /admin] != 302 ||
-                [::responses::header $::accountstest::last Location] ne "/user/login?return_to=%2Fadmin" ||
-                [::responses::header $::accountstest::last Cache-Control] ne "no-store"} {
-                error "$method /admin did not redirect a guest to sign in"
+            foreach path {/admin /admin/widgets/user/manage_accounts} {
+                if {[::accountstest::request $method $path] != 302 ||
+                    [::responses::header $::accountstest::last Location] ne "/user/login?return_to=[::ttrek::web::user::uri_component $path]" ||
+                    [::responses::header $::accountstest::last Cache-Control] ne "no-store"} {
+                    error "$method $path did not redirect a guest to sign in"
+                }
             }
         }
         set ::accountstest::cookie $savedCookie
@@ -355,6 +357,8 @@ test accounts-dashboard-access {Dashboard access and individual tool links follo
             {admin_dashboard.manage}
             {admin_dashboard.manage request_monitor.view}
             {admin_dashboard.manage users.manage}
+            {admin_dashboard.manage git.sync}
+            {git.sync}
             {admin_dashboard.manage users.manage request_monitor.view}
             {}
         } {
@@ -376,12 +380,23 @@ test accounts-dashboard-access {Dashboard access and individual tool links follo
                 }
                 if {$method eq "HEAD" && $body ne {}} {error "HEAD /admin returned a body"}
                 if {$method eq "GET" && $allowed} {
-                    foreach {permission marker} {request_monitor.view {href="/request-monitor"} users.manage {class="user-admin"}} {
+                    if {[string first {class="user-admin"} $body] >= 0} {error "Dashboard loaded the user directory"}
+                    foreach {permission marker} {
+                        request_monitor.view {href="/request-monitor"}
+                        users.manage {href="/admin/widgets/user/manage_accounts"}
+                        git.sync {>Refresh Registry</button>}
+                    } {
                         if {([string first $marker $body] >= 0) != ($permission in $grants)} {
                             error "Incorrect dashboard content for $permission with grants: $grants"
                         }
                     }
                 }
+                set status [::accountstest::request $method /admin/widgets/user/manage_accounts]
+                set canRead [expr {$allowed && "users.manage" in $grants}]
+                if {$status != ($canRead ? 200 : 403) || [::responses::header $::accountstest::last Cache-Control] ne "no-store"} {
+                    error "Incorrect $method user directory response with grants: $grants"
+                }
+                if {$method eq "HEAD" && [dict get $::accountstest::last body] ne {}} {error "Directory HEAD returned a body"}
             }
         }
     }
@@ -390,6 +405,69 @@ test accounts-dashboard-access {Dashboard access and individual tool links follo
     set ::accountstest::cookie $savedCookie
     ::accounts::sync_access
 } -result {}
+
+test accounts-registry-refresh {Only a current admin with git.sync and a valid form can refresh the registry} -setup {
+    set savedCookie $::accountstest::cookie
+    set calls {}
+    rename ::site_patch::run ::site_patch::saved_run
+    rename ::site_patch::enqueue ::site_patch::saved_enqueue
+    proc ::site_patch::run {task context} {lappend ::calls [list run $task]}
+    proc ::site_patch::enqueue {task} {lappend ::calls [list enqueue $task]}
+} -body {
+    set path /admin/registry/refresh
+    set results {}
+    foreach version {{} 1.0 2.0} {
+        set ::accountstest::lambdaVersion $version
+        set async [expr {$version ne {}}]
+        dict set ::site::settings registry_refresh_async $async
+        ::accounts::sync_access
+        set ::accountstest::csrf {}
+        ::accountstest::request GET /admin
+        set body [dict get $::accountstest::last body]
+        if {[regexp -all {<form method="post" action="/admin/registry/refresh">} $body] != 1 ||
+            [regexp -all {>Refresh Registry</button>} $body] != 1 || $::accountstest::csrf eq {}} {
+            error "Expected one registry refresh form with a CSRF token"
+        }
+        set token $::accountstest::csrf
+        foreach method {GET HEAD} {
+            if {[::accountstest::request $method $path] == 200} {error "Unexpected refresh route"}
+        }
+        set ::accountstest::cookie {}
+        lappend results [::accountstest::request POST $path]
+        set ::accountstest::cookie $savedCookie
+        set ::accountstest::csrf invalid
+        lappend results [::accountstest::request POST $path]
+        set ::accountstest::csrf $token
+        set ::accountstest::origin https://ttrek.sh
+        lappend results [::accountstest::request POST $path]
+        set ::accountstest::origin http://localhost:8080
+        lappend results [::accountstest::request POST $path {task task_sync_website}]
+        foreach grant {admin_dashboard.manage git.sync} {
+            ::ttrek::web::user::sync_access $::accounts::store {operator site@example.com} [dict create operator $grant]
+            lappend results [::accountstest::request POST $path]
+        }
+        ::accounts::sync_access
+        set status [::accountstest::request POST $path]
+        set target [expr {$async ? "/admin#registry-queued" : "/admin#registry-refreshed"}]
+        if {$status != 303 || [::responses::header $::accountstest::last Location] ne $target ||
+            [::responses::header $::accountstest::last Cache-Control] ne "no-store"} {
+            error "Unexpected refresh response for $version ($status)"
+        }
+    }
+    proc ::site_patch::enqueue {task} {error "private SDK details"}
+    list [lsort -unique $results] $calls [::accountstest::request POST $path] \
+        [string match *private* [dict get $::accountstest::last body]]
+} -cleanup {
+    rename ::site_patch::run {}
+    rename ::site_patch::saved_run ::site_patch::run
+    rename ::site_patch::enqueue {}
+    rename ::site_patch::saved_enqueue ::site_patch::enqueue
+    dict unset ::site::settings registry_refresh_async
+    set ::accountstest::origin http://localhost:8080
+    set ::accountstest::lambdaVersion {}
+    set ::accountstest::cookie $savedCookie
+    ::accounts::sync_access
+} -result {403 {{run task_refresh_registry} {enqueue task_refresh_registry} {enqueue task_refresh_registry}} 503 0}
 
 test accounts-recent-requests {The shared widget displays the latest 100 route patterns without request details} -body {
     set ::site_monitor::history {}

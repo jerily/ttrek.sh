@@ -1,0 +1,10 @@
+{% extends 'master.html.jinja' %}
+{% block content %}
+<main class="site-main admin-users">
+    <header>
+        <a href="/admin">Back to dashboard</a>
+        <h1>{{ title }}</h1>
+    </header>
+    {{ directory | safe }}
+</main>
+{% endblock %}

@@ -121,6 +121,7 @@
         "SitePermission",
         "RootRoute",
         "GetAdminRoute",
+        "GetAdminWidgetsUserManageAccountsRoute",
         "GetBlogRoute",
         "GetBlogByPathRoute",
         "GetDistByArchByArtifactRoute",
@@ -168,6 +169,7 @@
         "GetUserVerifyRoute",
         "HeadRootRoute",
         "HeadAdminRoute",
+        "HeadAdminWidgetsUserManageAccountsRoute",
         "HeadBlogRoute",
         "HeadBlogByPathRoute",
         "HeadDistByArchByArtifactRoute",
@@ -213,6 +215,7 @@
         "HeadUserTwoFactorDisableRoute",
         "HeadUserTwoFactorSetupRoute",
         "HeadUserVerifyRoute",
+        "PostAdminRegistryRefreshRoute",
         "PostForumModerateByKindByIdByActionRoute",
         "PostForumNewRoute",
         "PostForumTopicByIdRoute",
@@ -332,6 +335,27 @@
           "Ref": "HttpApi"
         },
         "RouteKey": "GET /admin",
+        "AuthorizationType": "NONE",
+        "Target": {
+          "Fn::Join": [
+            "/",
+            [
+              "integrations",
+              {
+                "Ref": "SiteIntegration"
+              }
+            ]
+          ]
+        }
+      }
+    },
+    "GetAdminWidgetsUserManageAccountsRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "HttpApi"
+        },
+        "RouteKey": "GET /admin/widgets/user/manage_accounts",
         "AuthorizationType": "NONE",
         "Target": {
           "Fn::Join": [
@@ -1333,6 +1357,27 @@
         }
       }
     },
+    "HeadAdminWidgetsUserManageAccountsRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "HttpApi"
+        },
+        "RouteKey": "HEAD /admin/widgets/user/manage_accounts",
+        "AuthorizationType": "NONE",
+        "Target": {
+          "Fn::Join": [
+            "/",
+            [
+              "integrations",
+              {
+                "Ref": "SiteIntegration"
+              }
+            ]
+          ]
+        }
+      }
+    },
     "HeadBlogRoute": {
       "Type": "AWS::ApiGatewayV2::Route",
       "Properties": {
@@ -2264,6 +2309,27 @@
           "Ref": "HttpApi"
         },
         "RouteKey": "HEAD /user/verify",
+        "AuthorizationType": "NONE",
+        "Target": {
+          "Fn::Join": [
+            "/",
+            [
+              "integrations",
+              {
+                "Ref": "SiteIntegration"
+              }
+            ]
+          ]
+        }
+      }
+    },
+    "PostAdminRegistryRefreshRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Properties": {
+        "ApiId": {
+          "Ref": "HttpApi"
+        },
+        "RouteKey": "POST /admin/registry/refresh",
         "AuthorizationType": "NONE",
         "Target": {
           "Fn::Join": [

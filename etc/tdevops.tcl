@@ -14,7 +14,7 @@
     prepare devops/prepare-lambda.tcl
     services {sqs ses s3 lambda proxy}
     sqs-queues {user-emails}
-    required-files {sql/telemetry.json sql/search-snapshot.json tcl/lambda.tcl content/docs/getting-started.md etc/releases.json etc/homepage.json etc/ratelimits.json}
+    required-files {sql/telemetry.json sql/registry-files.json sql/search-snapshot.json tcl/lambda.tcl tcl/registry/app.json tcl/registry/templates/manage.html.jinja content/docs/getting-started.md etc/releases.json etc/homepage.json etc/ratelimits.json}
     environment {TTREK_SITE_ZIP --zip TTREK_SITE_PORT --port
         TTREK_LAMBDA_PORT --lambda-port TTREK_LOCAL_DIR --state-dir}
     package-help devops/package-usage.txt
@@ -42,11 +42,7 @@ proc ::project_devops::local {options work} {
     set ::env(TTREK_LOCAL_RUNTIME_DATA) [file join $work data]
     set ::env(TTREK_LOCAL_S3_ENDPOINT) http://127.0.0.1:[dict get $options --s3-port]
     set ::env(ENV) LOCAL
-    if {![info exists ::env(SSL_CERT_FILE)]} {
-        foreach bundle {/etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt} {
-            if {[file readable $bundle]} {set ::env(SSL_CERT_FILE) $bundle; break}
-        }
-    }
+    ::app_config::system_ca_bundle
     set releases [::app_config::releases {}]
     if {[file isfile $configPath]} {set releases [::app_config::releases_from_ini $configPath $root]}
     # Seed binaries are only a fallback for targets without uploaded metadata.
